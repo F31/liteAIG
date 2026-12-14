@@ -211,11 +211,17 @@ func contentToParts(value any) (string, []interaction.ContentPart, error) {
 				}
 				text.WriteString(body)
 			case "image_url", "input_image":
-				spec, ok := object["image_url"].(map[string]any)
-				if !ok {
-					return "", nil, invalidContentf("image content entry %d must be an object", index)
+				// Chat uses {"image_url":{"url":...}}; Responses input_image
+				// sends the image_url as a plain string.
+				var location string
+				switch spec := object["image_url"].(type) {
+				case string:
+					location = spec
+				case map[string]any:
+					location, _ = spec["url"].(string)
+				default:
+					return "", nil, invalidContentf("image content entry %d must be an object or string", index)
 				}
-				location, _ := spec["url"].(string)
 				if location == "" {
 					return "", nil, invalidContentf("image content entry %d is missing its url", index)
 				}
@@ -335,6 +341,13 @@ func DecodeChat(reader io.Reader) (*interaction.UnifiedRequest, error) {
 }
 
 func EncodeChat(request *interaction.UnifiedRequest) ([]byte, error) {
+	return EncodeChatWithStreamUsage(request, true)
+}
+
+// EncodeChatWithStreamUsage encodes a chat request and controls whether the
+// gateway automatically asks for stream usage. Connectors retry with false
+// when an OpenAI-compatible relay rejects stream_options.
+func EncodeChatWithStreamUsage(request *interaction.UnifiedRequest, includeStreamUsage bool) ([]byte, error) {
 	if request == nil || request.Chat == nil {
 		return nil, fmt.Errorf("chat payload is required")
 	}
@@ -343,6 +356,13 @@ func EncodeChat(request *interaction.UnifiedRequest) ([]byte, error) {
 		messages[i] = Message{Role: item.Role, Content: contentValue(item.Content, item.Parts), ToolCallID: item.ToolCallID, ToolCalls: item.ToolCalls}
 	}
 	wire := map[string]any{"model": request.Model, "messages": messages, "stream": request.Stream}
+	if request.Stream && includeStreamUsage {
+		if _, overridden := request.Parameters["stream_options"]; !overridden {
+			// OpenAI omits usage on stream chunks unless asked; request it so
+			// streamed turns are metered like non-streamed ones.
+			wire["stream_options"] = map[string]any{"include_usage": true}
+		}
+	}
 	if request.Chat.MaxOutputTokens != nil {
 		wire["max_tokens"] = *request.Chat.MaxOutputTokens
 	}
@@ -473,7 +493,7 @@ func EncodeRerankResponse(response *interaction.UnifiedResponse, model string) (
 	if response == nil {
 		response = &interaction.UnifiedResponse{}
 	}
-	wire := RerankResponse{Model: valueOr(response.Model, model), Usage: Usage{PromptTokens: response.Usage.InputTokens, CompletionTokens: response.Usage.OutputTokens, TotalTokens: response.Usage.TotalTokens()}}
+	wire := RerankResponse{Model: valueOr(response.Model, model), Usage: toWireUsage(response.Usage)}
 	for _, item := range response.Rerank {
 		wire.Results = append(wire.Results, struct {
 			Index          int     `json:"index"`
@@ -886,14 +906,34 @@ func extras(raw map[string]json.RawMessage, known ...string) map[string]json.Raw
 }
 
 // toUnifiedUsage maps provider-reported usage to the normalized fact, tagging
-// the source so accounting can distinguish it from local estimates.
+// the source so accounting can distinguish it from local estimates. OpenAI's
+// prompt_tokens includes cached_tokens, so the canonical non-cached input is
+// prompt_tokens minus cached_tokens (cached tokens are priced separately).
 func toUnifiedUsage(usage Usage) interaction.UnifiedUsage {
+	cached := usage.PromptTokensDetails.CachedTokens
+	input := usage.PromptTokens - cached
+	if input < 0 {
+		input = 0
+	}
 	return interaction.UnifiedUsage{
-		InputTokens:       usage.PromptTokens,
+		InputTokens:       input,
 		OutputTokens:      usage.CompletionTokens,
-		CacheReadTokens:   usage.PromptTokensDetails.CachedTokens,
-		CachedInputTokens: usage.PromptTokensDetails.CachedTokens,
+		CacheReadTokens:   cached,
+		CachedInputTokens: cached,
 		ReasoningTokens:   usage.CompletionTokensDetails.ReasoningTokens,
 		Source:            interaction.UsageProvider,
 	}
+}
+
+// toWireUsage maps canonical usage back to the OpenAI wire shape, whose
+// prompt_tokens is the full input including cached tokens.
+func toWireUsage(usage interaction.UnifiedUsage) Usage {
+	wire := Usage{
+		PromptTokens:     usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens,
+		CompletionTokens: usage.OutputTokens,
+		TotalTokens:      usage.TotalTokens(),
+	}
+	wire.PromptTokensDetails.CachedTokens = usage.CacheReadTokens
+	wire.CompletionTokensDetails.ReasoningTokens = usage.ReasoningTokens
+	return wire
 }

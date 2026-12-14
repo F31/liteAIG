@@ -4,7 +4,10 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/F31/liteAIG/internal/kernel"
+	"github.com/F31/liteAIG/internal/kernel/interaction"
 	"github.com/F31/liteAIG/internal/kernel/runtime"
 	"github.com/F31/liteAIG/internal/resilience/circuit"
 	routing "github.com/F31/liteAIG/internal/routing/model"
@@ -91,6 +94,43 @@ func TestRoutingMetricsFeedBackIntoPlan(t *testing.T) {
 	want := []string{"cheap", "fast"}
 	if !reflect.DeepEqual(plan.Fallback(), want) {
 		t.Fatalf("soft order = %v, want %v", plan.Fallback(), want)
+	}
+}
+
+func TestConversationAffinitySticksAcrossTurns(t *testing.T) {
+	clock := systemClock{}
+	p := &litePipeline{
+		planner:  &routing.Planner{},
+		metrics:  newRoutingMetrics(clock),
+		clock:    clock,
+		affinity: routing.NewAffinityCache(time.Minute, clock.Now),
+	}
+	p.metrics.observe("cheap", 100, 0.10, 0, true)
+	p.metrics.observe("fast", 10, 0.01, 0, true)
+	newRequest := func(session string) *kernel.RequestContext {
+		return &kernel.RequestContext{
+			Request:     &interaction.UnifiedRequest{Model: "default-chat"},
+			Interaction: &interaction.Context{TenantID: "tenant", ProjectID: "project", SessionID: session},
+			Snapshot:    routeTestSnapshot(),
+		}
+	}
+	first := newRequest("session-a")
+	plan, err := p.planRoute(context.Background(), first)
+	if err != nil || plan.Selected() != "fast" {
+		t.Fatalf("baseline selected %q, %v (want fast)", plan.Selected(), err)
+	}
+	// An earlier turn of this conversation succeeded on cheap; despite fast
+	// now scoring lower, the same session keeps its cached deployment.
+	p.affinity.Record(conversationAffinityKey(first), "cheap")
+	plan, err = p.planRoute(context.Background(), first)
+	if err != nil || plan.Selected() != "cheap" {
+		t.Fatalf("sticky selected %q, %v (want cheap)", plan.Selected(), err)
+	}
+	// Another conversation is unaffected.
+	other := newRequest("session-b")
+	plan, err = p.planRoute(context.Background(), other)
+	if err != nil || plan.Selected() != "fast" {
+		t.Fatalf("other session selected %q, %v (want fast)", plan.Selected(), err)
 	}
 }
 

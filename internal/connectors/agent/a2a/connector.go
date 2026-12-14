@@ -2,7 +2,6 @@
 package a2a
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -15,6 +14,7 @@ import (
 	wirea2a "github.com/F31/liteAIG/internal/access/protocol/a2a"
 	"github.com/F31/liteAIG/internal/kernel/contracts"
 	"github.com/F31/liteAIG/internal/kernel/interaction"
+	"github.com/F31/liteAIG/internal/platform/httpx"
 )
 
 type SecretResolver interface {
@@ -235,7 +235,7 @@ func (c *Connector) Stream(ctx context.Context, request contracts.InvocationRequ
 // chunk. Comment/keep-alive/event lines are ignored. Ending without a terminal
 // frame is a stream error so a truncated peer never looks successful.
 func (c *Connector) consumeSSE(ctx context.Context, body io.Reader, request contracts.InvocationRequest, writer contracts.StreamWriter) error {
-	scanner := bufio.NewScanner(body)
+	scanner := httpx.NewSSEScanner(body)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {

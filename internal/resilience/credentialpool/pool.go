@@ -38,6 +38,12 @@ type State interface {
 	Quota(credentialID string) (used, limit float64)
 }
 
+// PaceState optionally reports how far through its quota window a credential
+// is, so quota_aware selection can spend quota that renews soonest first.
+type PaceState interface {
+	QuotaWindowElapsed(credentialID string) float64
+}
+
 // Pool is an immutable membership + strategy with dynamic eligibility.
 type Pool struct {
 	strategy Strategy
@@ -97,13 +103,14 @@ func (p *Pool) Order(key string) ([]string, error) {
 			return left < right
 		})
 	case QuotaAware:
+		pacer, _ := p.state.(PaceState)
 		sort.SliceStable(eligible, func(i, j int) bool {
-			left := quotaRatio(p.state, eligible[i].id)
-			right := quotaRatio(p.state, eligible[j].id)
+			left := quotaPaceScore(p.state, pacer, eligible[i].id)
+			right := quotaPaceScore(p.state, pacer, eligible[j].id)
 			if left == right {
 				return eligible[i].id < eligible[j].id
 			}
-			return left < right
+			return left > right
 		})
 	default: // round_robin
 		start := 0
@@ -157,12 +164,26 @@ func (p *Picker) Next() (string, error) {
 	return id, nil
 }
 
-func quotaRatio(state State, id string) float64 {
+// quotaPaceScore ranks remaining quota per remaining window time: higher is
+// better. An unconfigured limit behaves as unlimited, exhausted quota scores 0,
+// and without a clock the raw remaining fraction is used.
+func quotaPaceScore(state State, pacer PaceState, id string) float64 {
 	used, limit := state.Quota(id)
 	if limit <= 0 {
 		return math.MaxFloat64
 	}
-	return used / limit
+	remaining := (limit - used) / limit
+	if remaining <= 0 {
+		return 0
+	}
+	if pacer == nil {
+		return remaining
+	}
+	remainingTime := 1 - pacer.QuotaWindowElapsed(id)
+	if remainingTime < 0.01 {
+		remainingTime = 0.01
+	}
+	return remaining / remainingTime
 }
 
 func hashKey(key string) uint64 {

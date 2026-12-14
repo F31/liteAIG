@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -239,6 +240,23 @@ func TestProcessMetricsExposeProviderHistograms(t *testing.T) {
 		`liteaig_provider_requests_total{provider="provider-a",outcome="success"} 1`,
 		`liteaig_provider_request_duration_seconds_count{provider="provider-a",outcome="success"} 1`,
 		`liteaig_provider_ttft_seconds_count{provider="provider-a",outcome="success"} 1`,
+	} {
+		if !strings.Contains(metrics, sample) {
+			t.Fatalf("missing %q in:\n%s", sample, metrics)
+		}
+	}
+}
+
+func TestRoutingStateFailureMetrics(t *testing.T) {
+	logRoutingStateError("test.routing.op", errors.New("redis down"))
+	var body strings.Builder
+	writeRoutingStateMetrics(func(format string, args ...any) {
+		fmt.Fprintf(&body, format, args...)
+	})
+	metrics := body.String()
+	for _, sample := range []string{
+		`liteaig_routing_state_failures_total{op="test.routing.op"}`,
+		`liteaig_routing_state_last_failure_timestamp_seconds`,
 	} {
 		if !strings.Contains(metrics, sample) {
 			t.Fatalf("missing %q in:\n%s", sample, metrics)

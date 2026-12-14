@@ -48,12 +48,15 @@ type CapabilitySet map[string]bool
 
 // UpstreamError is a normalized connector failure.
 type UpstreamError struct {
-	Code         string
-	StatusCode   int
-	Retryable    bool
-	Message      string
-	ProviderCode string
-	RetryAfter   time.Duration
+	Code              string
+	StatusCode        int
+	Retryable         bool
+	Failover          bool
+	Unavailable       bool
+	UnavailableReason string
+	Message           string
+	ProviderCode      string
+	RetryAfter        time.Duration
 }
 
 func (e *UpstreamError) Error() string { return e.Code + ": " + e.Message }

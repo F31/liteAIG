@@ -17,9 +17,11 @@ import (
 // attached, text deltas run through Inline/Buffered/Shadow checks (spec §16)
 // before they reach the writer; a block aborts the stream.
 type streamCollector struct {
-	out     contracts.StreamWriter
-	gr      *gatewayguardrail.StreamGuard
-	started time.Time
+	out           contracts.StreamWriter
+	gr            *gatewayguardrail.StreamGuard
+	restorer      *gatewayguardrail.StreamRestorer
+	toolRestorers map[int]*gatewayguardrail.StreamRestorer
+	started       time.Time
 
 	mu         sync.Mutex
 	ttft       time.Duration
@@ -56,8 +58,12 @@ func (c *streamCollector) WriteChunk(ctx context.Context, chunk contracts.Stream
 		c.stopReason = event.StopReason
 	}
 	if event.Usage != nil {
-		usage := *event.Usage
-		c.usage = &usage
+		if c.usage == nil {
+			usage := *event.Usage
+			c.usage = &usage
+		} else {
+			c.usage.Merge(*event.Usage)
+		}
 	}
 	if event.Final {
 		c.final = true
@@ -78,6 +84,35 @@ func (c *streamCollector) WriteChunk(ctx context.Context, chunk contracts.Stream
 			c.gr.Stop()
 		}
 	}
+	if c.restorer != nil {
+		delivered = c.restorer.Write(delivered, event.Final)
+		if len(event.ToolCallDeltas) > 0 {
+			if c.toolRestorers == nil {
+				c.toolRestorers = map[int]*gatewayguardrail.StreamRestorer{}
+			}
+			restored := make([]interaction.ToolCallDelta, len(event.ToolCallDeltas))
+			for i, delta := range event.ToolCallDeltas {
+				restorer := c.toolRestorers[delta.Index]
+				if restorer == nil {
+					restorer = c.restorer.NewPeer()
+					c.toolRestorers[delta.Index] = restorer
+				}
+				if restorer != nil {
+					delta.Arguments = restorer.Write(delta.Arguments, false)
+				}
+				restored[i] = delta
+			}
+			event.ToolCallDeltas = restored
+		}
+		if event.Final && len(c.toolRestorers) > 0 {
+			for index, restorer := range c.toolRestorers {
+				if tail := restorer.Write("", true); tail != "" {
+					event.ToolCallDeltas = append(event.ToolCallDeltas, interaction.ToolCallDelta{Index: index, Arguments: tail})
+				}
+			}
+			c.toolRestorers = nil
+		}
+	}
 	// Only text the guardrail released reaches both the assembled response and
 	// the client, so the final response always matches what was delivered.
 	if delivered != "" {
@@ -95,6 +130,7 @@ func (c *streamCollector) WriteChunk(ctx context.Context, chunk contracts.Stream
 		}
 		rewritten := chunk
 		rewritten.Event.Delta = delivered
+		rewritten.Event.ToolCallDeltas = event.ToolCallDeltas
 		return c.out.WriteChunk(ctx, rewritten)
 	}
 	return nil

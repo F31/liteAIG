@@ -17,6 +17,22 @@ import (
 	"github.com/F31/liteAIG/migrations"
 )
 
+func TestOpenForcesUTCSessionTimezone(t *testing.T) {
+	_, dsn := postgrestestutil.IsolatedDatabase(t)
+	db, err := Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var timezone string
+	if err := db.QueryRowContext(context.Background(), `SHOW timezone`).Scan(&timezone); err != nil {
+		t.Fatal(err)
+	}
+	if timezone != "UTC" {
+		t.Fatalf("session timezone = %q, want UTC", timezone)
+	}
+}
+
 func TestRepositoryConformance(t *testing.T) {
 	db := openFreshDatabase(t)
 	defer db.Close()

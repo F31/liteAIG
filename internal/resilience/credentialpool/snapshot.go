@@ -2,6 +2,7 @@ package credentialpool
 
 import (
 	"errors"
+	"time"
 
 	"github.com/F31/liteAIG/internal/kernel/runtime"
 )
@@ -13,6 +14,8 @@ type SnapshotState struct {
 	inflight     func(string) int
 	cost         func(string) float64
 	quota        func(string) (float64, float64)
+	quotaWindow  func(string) time.Duration
+	now          func() time.Time
 	circuitOpen  func(deploymentID, credentialID string) bool
 	deploymentID string
 }
@@ -32,6 +35,39 @@ func (s *SnapshotState) WithCost(fn func(string) float64) *SnapshotState { s.cos
 func (s *SnapshotState) WithQuota(fn func(string) (float64, float64)) *SnapshotState {
 	s.quota = fn
 	return s
+}
+
+// WithQuotaWindow attaches the quota window length and clock used to pace
+// spending across the window.
+func (s *SnapshotState) WithQuotaWindow(window func(string) time.Duration, now func() time.Time) *SnapshotState {
+	s.quotaWindow = window
+	s.now = now
+	return s
+}
+
+// QuotaWindowElapsed reports how far through the credential's quota window the
+// current time is, in [0,1]. It implements PaceState.
+func (s *SnapshotState) QuotaWindowElapsed(credentialID string) float64 {
+	if s == nil || s.quotaWindow == nil {
+		return 0
+	}
+	window := s.quotaWindow(credentialID)
+	if window <= 0 {
+		return 0
+	}
+	now := time.Now()
+	if s.now != nil {
+		now = s.now()
+	}
+	start := now.Truncate(window)
+	elapsed := float64(now.Sub(start)) / float64(window)
+	if elapsed < 0 {
+		return 0
+	}
+	if elapsed > 1 {
+		return 1
+	}
+	return elapsed
 }
 
 // WithCircuit attaches a circuit view keyed by deployment+credential.

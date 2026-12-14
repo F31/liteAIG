@@ -42,11 +42,16 @@ type Engine struct {
 func New(policy Policy) (*Engine, error) {
 	engine := &Engine{version: policy.Version}
 	for _, rule := range policy.Rules {
-		if rule.ID == "" || rule.Pattern == "" || (rule.Action != "block" && rule.Action != "redact") {
+		if rule.ID == "" || rule.Pattern == "" || (rule.Action != "block" && rule.Action != "redact" && rule.Action != "mask") {
 			return nil, errors.New("invalid guardrail rule")
 		}
 		if !slices.Contains(RuleKinds, rule.Kind) {
 			return nil, errors.New("unsupported guardrail rule kind")
+		}
+		if rule.Action == "mask" {
+			// Reversible masking is stateful (placeholder -> original map) and
+			// runs in the gateway Masker, not the stateless fast engine.
+			continue
 		}
 		compiled := compiledRule{Rule: rule}
 		if slices.Contains(regexKinds, rule.Kind) {

@@ -40,11 +40,13 @@ type InflightCounter interface {
 }
 
 type Attempt struct {
-	DeploymentID string
-	CredentialID string
-	Number       int
-	Outcome      string
-	Retryable    bool
+	DeploymentID      string
+	CredentialID      string
+	Number            int
+	Outcome           string
+	Retryable         bool
+	Unavailable       bool
+	UnavailableReason string
 }
 type Result struct {
 	Response     *interaction.UnifiedResponse
@@ -123,15 +125,19 @@ func (e *Executor) WithInflight(inflight InflightCounter) *Executor {
 
 // attemptCall performs one bounded call against a deployment. For streams it
 // reports committed=true as soon as the first byte left, which forbids replay.
-type attemptCall func(totalCtx context.Context, invoker contracts.InteractionInvoker, deployment runtime.Deployment, request *interaction.UnifiedRequest) (response *interaction.UnifiedResponse, committed bool, err error)
+type attemptCall func(totalCtx context.Context, invoker contracts.InteractionInvoker, deployment runtime.Deployment, credentialID string, request *interaction.UnifiedRequest) (response *interaction.UnifiedResponse, committed bool, err error)
 
 // runPlan walks the route plan with the shared resilience contract: circuit
 // gate, capacity lease, per-attempt timeout, retryable backoff and final
 // LEASE_BUSY / exhausted classification. Execute and ExecuteStream differ
 // only in the call step, so both delegate here.
-func (e *Executor) runPlan(ctx context.Context, plan *routing.RoutePlan, snapshot *runtime.TenantRuntimeSnapshot, request *interaction.UnifiedRequest, call attemptCall, stopOnCommitted bool) ([]Attempt, *interaction.UnifiedResponse, string, error) {
+func (e *Executor) runPlan(ctx context.Context, plan *routing.RoutePlan, snapshot *runtime.TenantRuntimeSnapshot, request *interaction.UnifiedRequest, call attemptCall, pickerFor func(runtime.Deployment) (CredentialPicker, error), stopOnCommitted bool) ([]Attempt, *interaction.UnifiedResponse, string, error) {
 	totalCtx, cancel := e.totalContext(ctx, stopOnCommitted)
 	defer cancel()
+	credentialResolver, pooled := e.resolver.(CredentialResolver)
+	if pickerFor != nil && !pooled {
+		pickerFor = nil
+	}
 	var attempts []Attempt
 	var last error
 	leaseBlocked := false
@@ -141,32 +147,61 @@ func (e *Executor) runPlan(ctx context.Context, plan *routing.RoutePlan, snapsho
 		if !ok {
 			continue
 		}
-		invoker, ok := e.resolver.Resolve(snapshot, deployment)
-		if !ok {
+		var picker CredentialPicker
+		if pickerFor != nil {
+			var pickerErr error
+			picker, pickerErr = pickerFor(deployment)
+			if pickerErr != nil || picker == nil {
+				continue
+			}
+		}
+		invoker, resolved := e.resolver.Resolve(snapshot, deployment)
+		if picker == nil && !resolved {
 			continue
 		}
 		for attempt := 1; attempt <= e.policy.MaxAttemptsPerDeployment && calls < e.policy.MaxTotalCalls; attempt++ {
-			if e.circuit != nil && !e.circuit.Allow(deployment.ID, deployment.CredentialID) {
+			credentialID := deployment.CredentialID
+			if picker != nil {
+				var pickerErr error
+				credentialID, pickerErr = picker.Next()
+				if pickerErr != nil {
+					break // pool exhausted for this deployment
+				}
+			}
+			if e.circuit != nil && !e.circuit.Allow(deployment.ID, credentialID) {
+				if picker != nil {
+					continue
+				}
 				break
 			}
-			leaseScope, leaseID, leased, err := e.acquireLease(totalCtx, snapshot, deployment, deployment.CredentialID)
+			if picker != nil {
+				var credentialOK bool
+				invoker, credentialOK = credentialResolver.ResolveCredential(snapshot, deployment, credentialID)
+				if !credentialOK {
+					continue
+				}
+			}
+			leaseScope, leaseID, leased, err := e.acquireLease(totalCtx, snapshot, deployment, credentialID)
 			if err != nil {
 				return attempts, nil, "", err
 			}
 			if !leased {
 				leaseBlocked = true
+				if picker != nil {
+					continue
+				}
 				break
 			}
 			calls++
-			decrement := e.trackInflight(snapshot, deployment, deployment.CredentialID)
-			response, committed, err := call(totalCtx, invoker, deployment, request)
+			decrement := e.trackInflight(snapshot, deployment, credentialID)
+			response, committed, err := call(totalCtx, invoker, deployment, credentialID, request)
 			decrement()
 			_ = e.releaseLease(context.Background(), leaseScope, leaseID)
 			if err == nil {
 				if e.circuit != nil {
-					e.circuit.Record(deployment.ID, deployment.CredentialID, true)
+					e.circuit.Record(deployment.ID, credentialID, true)
 				}
-				attempts = append(attempts, Attempt{DeploymentID: deployment.ID, CredentialID: deployment.CredentialID, Number: attempt, Outcome: "success"})
+				attempts = append(attempts, Attempt{DeploymentID: deployment.ID, CredentialID: credentialID, Number: attempt, Outcome: "success"})
 				return attempts, response, deployment.ID, nil
 			}
 			normalized := invoker.NormalizeError(err)
@@ -177,13 +212,13 @@ func (e *Executor) runPlan(ctx context.Context, plan *routing.RoutePlan, snapsho
 				outcome, retryable = "first_token_timeout", true
 			}
 			last = err
-			attempts = append(attempts, Attempt{DeploymentID: deployment.ID, CredentialID: deployment.CredentialID, Number: attempt, Outcome: outcome, Retryable: retryable})
+			attempts = append(attempts, Attempt{DeploymentID: deployment.ID, CredentialID: credentialID, Number: attempt, Outcome: outcome, Retryable: retryable, Unavailable: normalized.Unavailable, UnavailableReason: normalized.UnavailableReason})
 			// Record the failure before any early return: a half-open probe
 			// that fails with a non-retryable error must still be observed, or
 			// the breaker stays half-open forever and the deployment is
 			// excluded from routing permanently.
 			if e.circuit != nil {
-				e.circuit.Record(deployment.ID, deployment.CredentialID, false)
+				e.circuit.Record(deployment.ID, credentialID, false)
 			}
 			if isFirstToken {
 				// A pre-commit first-token stall is invisible to the client, so
@@ -191,7 +226,15 @@ func (e *Executor) runPlan(ctx context.Context, plan *routing.RoutePlan, snapsho
 				// burning retries on the same stalled one.
 				break
 			}
-			if (stopOnCommitted && committed) || !normalized.Retryable {
+			if stopOnCommitted && committed {
+				return attempts, nil, "", err
+			}
+			if !normalized.Retryable {
+				if normalized.Failover {
+					// Deployment-scoped failure (e.g. model/no channel): do
+					// not retry the same deployment, move to the next plan entry.
+					break
+				}
 				return attempts, nil, "", err
 			}
 			if attempt < e.policy.MaxAttemptsPerDeployment && calls < e.policy.MaxTotalCalls {
@@ -226,10 +269,10 @@ func (e *Executor) totalContext(ctx context.Context, stream bool) (context.Conte
 }
 
 // boundedCall invokes the deployment with a per-attempt timeout.
-func (e *Executor) boundedCall(totalCtx context.Context, invoker contracts.InteractionInvoker, deployment runtime.Deployment, request *interaction.UnifiedRequest) (*interaction.UnifiedResponse, bool, error) {
+func (e *Executor) boundedCall(totalCtx context.Context, invoker contracts.InteractionInvoker, deployment runtime.Deployment, credentialID string, request *interaction.UnifiedRequest) (*interaction.UnifiedResponse, bool, error) {
 	callCtx, stop := context.WithTimeout(totalCtx, e.policy.AttemptTimeout)
 	defer stop()
-	response, err := invoker.Invoke(callCtx, contracts.InvocationRequest{Target: contracts.TargetRef{Kind: "model", ID: deployment.ID}, CredentialID: deployment.CredentialID, Request: request})
+	response, err := invoker.Invoke(callCtx, contracts.InvocationRequest{Target: contracts.TargetRef{Kind: "model", ID: deployment.ID}, CredentialID: credentialID, Request: request})
 	if err != nil {
 		return nil, false, err
 	}
@@ -239,14 +282,14 @@ func (e *Executor) boundedCall(totalCtx context.Context, invoker contracts.Inter
 // streamCall runs the deployment through streamAttempt (idle timeout +
 // commit tracking) and never returns a response body.
 func (e *Executor) streamCall(writer contracts.StreamWriter) attemptCall {
-	return func(totalCtx context.Context, invoker contracts.InteractionInvoker, deployment runtime.Deployment, request *interaction.UnifiedRequest) (*interaction.UnifiedResponse, bool, error) {
-		committed, err := e.streamAttempt(totalCtx, invoker, deployment, request, writer)
+	return func(totalCtx context.Context, invoker contracts.InteractionInvoker, deployment runtime.Deployment, credentialID string, request *interaction.UnifiedRequest) (*interaction.UnifiedResponse, bool, error) {
+		committed, err := e.streamAttempt(totalCtx, invoker, deployment, credentialID, request, writer)
 		return nil, committed, err
 	}
 }
 
 func (e *Executor) Execute(ctx context.Context, plan *routing.RoutePlan, snapshot *runtime.TenantRuntimeSnapshot, request *interaction.UnifiedRequest) (*Result, error) {
-	attempts, response, deploymentID, last := e.runPlan(ctx, plan, snapshot, request, e.boundedCall, false)
+	attempts, response, deploymentID, last := e.runPlan(ctx, plan, snapshot, request, e.boundedCall, nil, false)
 	return &Result{Response: response, Attempts: attempts, DeploymentID: deploymentID}, last
 }
 
@@ -259,93 +302,33 @@ func (e *Executor) ExecuteWithPool(
 	request *interaction.UnifiedRequest,
 	pickerFor func(runtime.Deployment) (CredentialPicker, error),
 ) (*Result, error) {
-	credentialResolver, ok := e.resolver.(CredentialResolver)
-	if !ok {
+	if _, ok := e.resolver.(CredentialResolver); !ok {
 		return e.Execute(ctx, plan, snapshot, request)
 	}
-	totalCtx, cancel := context.WithTimeout(ctx, e.policy.TotalTimeout)
-	defer cancel()
-	result := &Result{}
-	calls := 0
-	var last error
-	leaseBlocked := false
-	for _, deploymentID := range plan.Fallback() {
-		deployment, ok := snapshot.Deployment(deploymentID)
-		if !ok {
-			continue
-		}
-		picker, err := pickerFor(deployment)
-		if err != nil || picker == nil {
-			continue
-		}
-		for attempt := 1; attempt <= e.policy.MaxAttemptsPerDeployment && calls < e.policy.MaxTotalCalls; attempt++ {
-			credentialID, err := picker.Next()
-			if err != nil {
-				break // pool exhausted for this deployment
-			}
-			if e.circuit != nil && !e.circuit.Allow(deployment.ID, credentialID) {
-				continue
-			}
-			leaseScope, leaseID, leased, err := e.acquireLease(totalCtx, snapshot, deployment, credentialID)
-			if err != nil {
-				return result, err
-			}
-			if !leased {
-				leaseBlocked = true
-				continue
-			}
-			invoker, ok := credentialResolver.ResolveCredential(snapshot, deployment, credentialID)
-			if !ok {
-				_ = e.releaseLease(context.Background(), leaseScope, leaseID)
-				continue
-			}
-			calls++
-			callCtx, stop := context.WithTimeout(totalCtx, e.policy.AttemptTimeout)
-			decrement := e.trackInflight(snapshot, deployment, credentialID)
-			response, err := invoker.Invoke(callCtx, contracts.InvocationRequest{
-				Target: contracts.TargetRef{Kind: "model", ID: deployment.ID}, CredentialID: credentialID, Request: request,
-			})
-			stop()
-			decrement()
-			_ = e.releaseLease(context.Background(), leaseScope, leaseID)
-			if err == nil {
-				if e.circuit != nil {
-					e.circuit.Record(deployment.ID, credentialID, true)
-				}
-				result.Response = response.Response
-				result.DeploymentID = deployment.ID
-				result.Attempts = append(result.Attempts, Attempt{DeploymentID: deployment.ID, CredentialID: credentialID, Number: attempt, Outcome: "success"})
-				return result, nil
-			}
-			normalized := invoker.NormalizeError(err)
-			last = err
-			result.Attempts = append(result.Attempts, Attempt{DeploymentID: deployment.ID, CredentialID: credentialID, Number: attempt, Outcome: normalized.Code, Retryable: normalized.Retryable})
-			// Record before any early return so a failed half-open probe is
-			// always observed by the breaker (see the execute path above).
-			if e.circuit != nil {
-				e.circuit.Record(deployment.ID, credentialID, false)
-			}
-			if !normalized.Retryable {
-				return result, err
-			}
-			if calls < e.policy.MaxTotalCalls {
-				if err := e.sleeper.Sleep(totalCtx, e.policy.Backoff(attempt, e.jitter())); err != nil {
-					return result, err
-				}
-			}
-		}
-	}
-	if last == nil {
-		if leaseBlocked {
-			last = &kernelerrors.Error{Code: "LEASE_BUSY", Message: "all deployments at capacity", Retryable: true}
-		} else {
-			last = errors.New("route plan exhausted")
-		}
-	}
-	return result, last
+	attempts, response, deploymentID, last := e.runPlan(ctx, plan, snapshot, request, e.boundedCall, pickerFor, false)
+	return &Result{Response: response, Attempts: attempts, DeploymentID: deploymentID}, last
 }
+
 func (e *Executor) ExecuteStream(ctx context.Context, plan *routing.RoutePlan, snapshot *runtime.TenantRuntimeSnapshot, request *interaction.UnifiedRequest, writer contracts.StreamWriter) ([]Attempt, error) {
-	attempts, _, _, last := e.runPlan(ctx, plan, snapshot, request, e.streamCall(writer), true)
+	attempts, _, _, last := e.runPlan(ctx, plan, snapshot, request, e.streamCall(writer), nil, true)
+	return attempts, last
+}
+
+// ExecuteStreamWithPool is the streaming counterpart of ExecuteWithPool: the
+// credential is chosen per attempt from the pool order, carrying the same
+// rotation, quota-aware selection, attribution and failover semantics.
+func (e *Executor) ExecuteStreamWithPool(
+	ctx context.Context,
+	plan *routing.RoutePlan,
+	snapshot *runtime.TenantRuntimeSnapshot,
+	request *interaction.UnifiedRequest,
+	writer contracts.StreamWriter,
+	pickerFor func(runtime.Deployment) (CredentialPicker, error),
+) ([]Attempt, error) {
+	if _, ok := e.resolver.(CredentialResolver); !ok {
+		return e.ExecuteStream(ctx, plan, snapshot, request, writer)
+	}
+	attempts, _, _, last := e.runPlan(ctx, plan, snapshot, request, e.streamCall(writer), pickerFor, true)
 	return attempts, last
 }
 
@@ -399,7 +382,7 @@ func (e *Executor) trackInflight(snapshot *runtime.TenantRuntimeSnapshot, deploy
 	}
 }
 
-func (e *Executor) streamAttempt(ctx context.Context, invoker contracts.InteractionInvoker, deployment runtime.Deployment, request *interaction.UnifiedRequest, writer contracts.StreamWriter) (bool, error) {
+func (e *Executor) streamAttempt(ctx context.Context, invoker contracts.InteractionInvoker, deployment runtime.Deployment, credentialID string, request *interaction.UnifiedRequest, writer contracts.StreamWriter) (bool, error) {
 	// A healthy stream may run far longer than a non-streaming completion.
 	// There is deliberately no per-attempt or total deadline here; the
 	// first-token and idle timers below are the liveness bounds.
@@ -408,7 +391,7 @@ func (e *Executor) streamAttempt(ctx context.Context, invoker contracts.Interact
 	tracking := &trackingWriter{target: writer, activity: make(chan struct{}, 1)}
 	result := make(chan error, 1)
 	go func() {
-		result <- invoker.Stream(attemptCtx, contracts.InvocationRequest{Target: contracts.TargetRef{Kind: "model", ID: deployment.ID}, Request: request}, tracking)
+		result <- invoker.Stream(attemptCtx, contracts.InvocationRequest{Target: contracts.TargetRef{Kind: "model", ID: deployment.ID}, CredentialID: credentialID, Request: request}, tracking)
 	}()
 	// Before the first token the attempt may still fail over invisibly, so a
 	// first-token deadline applies. Once the first chunk commits, switch to

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"os"
 	"testing"
+
+	"github.com/F31/liteAIG/internal/kernel/interaction"
 )
 
 func TestChatFixtureRoundTrip(t *testing.T) {
@@ -31,8 +33,9 @@ func TestNormalizeStream(t *testing.T) {
 }
 
 // TestCachedTokensMapToUnifiedUsage verifies prompt_tokens_details.cached_tokens
-// lands in both CacheReadTokens and CachedInputTokens so accounting and routing
-// can price and score cache hits (§11.3, Stage 13).
+// lands in both CacheReadTokens and CachedInputTokens and is removed from the
+// canonical non-cached InputTokens so it is priced once at the cache rate
+// (§11.3, Stage 13).
 func TestCachedTokensMapToUnifiedUsage(t *testing.T) {
 	chat := []byte(`{
 		"id": "chat1", "model": "gpt-4o-mini",
@@ -50,8 +53,25 @@ func TestCachedTokensMapToUnifiedUsage(t *testing.T) {
 	if response.Usage.CacheReadTokens != 90 || response.Usage.CachedInputTokens != 90 {
 		t.Fatalf("cached_tokens not mapped: %+v", response.Usage)
 	}
-	if response.Usage.InputTokens != 100 || response.Usage.OutputTokens != 5 {
-		t.Fatalf("input/output tokens lost: %+v", response.Usage)
+	if response.Usage.InputTokens != 10 || response.Usage.OutputTokens != 5 {
+		t.Fatalf("non-cached input/output tokens wrong: %+v", response.Usage)
+	}
+	if response.Usage.TotalTokens() != 105 {
+		t.Fatalf("total tokens = %d, want 105", response.Usage.TotalTokens())
+	}
+}
+
+func TestEncodeChatStreamRequestsUsage(t *testing.T) {
+	request := &interaction.UnifiedRequest{
+		Kind: interaction.RequestChat, Model: "gpt-4o-mini", Stream: true,
+		Chat: &interaction.ChatPayload{Messages: []interaction.Message{{Role: "user", Content: "hi"}}},
+	}
+	encoded, err := EncodeChat(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(encoded, []byte(`"stream_options":{"include_usage":true}`)) {
+		t.Fatalf("stream body missing include_usage: %s", encoded)
 	}
 }
 

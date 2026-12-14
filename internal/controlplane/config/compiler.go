@@ -49,10 +49,10 @@ func CompileWithSystemDefaultsAndAPIKeys(system SystemConfig, document TenantCon
 		data.Projects = append(data.Projects, runtime.Project{ID: item.ID, Status: item.Status, AllowedDataRegions: item.AllowedDataRegions, ResidencyEnforcement: item.ResidencyEnforcement})
 	}
 	for _, item := range document.Providers {
-		data.Providers = append(data.Providers, runtime.Provider{ID: item.ID, OwnerScope: item.OwnerScope, Type: item.Type, Endpoint: item.Endpoint, Status: item.Status})
+		data.Providers = append(data.Providers, runtime.Provider{ID: item.ID, OwnerScope: item.OwnerScope, Type: item.Type, Endpoint: item.Endpoint, Status: item.Status, ParameterMode: item.ParameterMode, SupportedParameters: append([]string(nil), item.SupportedParameters...), PassthroughParameters: append([]string(nil), item.PassthroughParameters...)})
 	}
 	for _, item := range document.Credentials {
-		data.Credentials = append(data.Credentials, runtime.Credential{ID: item.ID, ProviderID: item.ProviderID, OwnerScope: item.OwnerScope, SecretRef: item.SecretRef, Status: item.Status})
+		data.Credentials = append(data.Credentials, runtime.Credential{ID: item.ID, ProviderID: item.ProviderID, OwnerScope: item.OwnerScope, SecretRef: item.SecretRef, Status: item.Status, QuotaTokens: item.QuotaTokens, QuotaWindowSeconds: item.QuotaWindowSeconds})
 	}
 	for _, item := range document.Deployments {
 		data.Deployments = append(data.Deployments, runtime.Deployment{ID: item.ID, ProviderID: item.ProviderID, CredentialID: item.CredentialID, PoolID: item.PoolID, UpstreamModel: item.UpstreamModel, DataRegion: item.DataRegion, Status: item.Status, Capabilities: CanonicalCapabilities(item.Capabilities), ContextWindow: item.ContextWindow, Priority: item.Priority})

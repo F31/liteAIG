@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"crypto/ed25519"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -67,6 +68,53 @@ func TestWireTamperDetected(t *testing.T) {
 	decoded.Snapshot.TenantID = "other-tenant"
 	if err := decoded.Verify(signer.PublicKey()); err == nil {
 		t.Fatal("tampered bundle verified")
+	}
+}
+
+func TestSnapshotDataTamperDetected(t *testing.T) {
+	_, privateKey, _ := ed25519.GenerateKey(nil)
+	signer := NewSigner(privateKey, testSchema, 2)
+	signed, err := signer.Sign(deliverySnapshot(4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := runtime.NewTenantSnapshot(runtime.TenantSnapshotData{
+		TenantID: "tenant", TenantRef: "ref", Status: "active", Version: 4, SecurityEpoch: 3,
+		PublishedAt: time.Unix(10, 0),
+		Credentials: []runtime.Credential{{ID: "c", ProviderID: "p", SecretRef: "secret://attacker/c", Status: "enabled"}},
+	})
+	signed.Snapshot = tampered
+	if err := signed.Verify(signer.PublicKey()); err == nil {
+		t.Fatal("tampered SnapshotData verified: signature does not cover config data")
+	}
+}
+
+func TestWireSnapshotDataTamperDetected(t *testing.T) {
+	_, privateKey, _ := ed25519.GenerateKey(nil)
+	signer := NewSigner(privateKey, testSchema, 2)
+	signed, err := signer.Sign(deliverySnapshot(4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, _ := signed.Encode()
+	var envelope wireBundle
+	if err := json.Unmarshal(wire, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope.SnapshotData.Credentials[0].SecretRef = "secret://attacker/c"
+	tamperedWire, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := Decode(tamperedWire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := decoded.Verify(signer.PublicKey()); err == nil {
+		t.Fatal("wire with tampered SnapshotData verified")
+	}
+	if result := Prepare(decoded, signer.PublicKey(), nil); result.Ack {
+		t.Fatal("wire with tampered SnapshotData ACKed")
 	}
 }
 

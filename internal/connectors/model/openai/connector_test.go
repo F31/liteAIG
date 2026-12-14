@@ -2,11 +2,13 @@ package openai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -322,6 +324,21 @@ func TestHTTPFailuresAndSecretRedaction(t *testing.T) {
 	}
 }
 
+func TestModelNotFoundClassifiedForFailover(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"message":"model does not exist","code":"model_not_found"}}`))
+	}))
+	defer server.Close()
+	connector := connectorFor(t, server, time.Second)
+	_, err := connector.Invoke(context.Background(), contracts.InvocationRequest{Request: chatRequest()})
+	normalized := connector.NormalizeError(err)
+	if !normalized.Unavailable || normalized.UnavailableReason != "model_not_found" || !normalized.Failover || normalized.Retryable || normalized.ProviderCode != "model_not_found" {
+		t.Fatalf("normalized = %+v", normalized)
+	}
+}
+
 func TestConnectorResolvesSecretThroughCachingProvider(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Authorization") != "Bearer cached-secret" {
@@ -388,6 +405,103 @@ func TestStreamAndDrop(t *testing.T) {
 	defer dropped.Close()
 	if err := connectorFor(t, dropped, time.Second).Stream(context.Background(), contracts.InvocationRequest{Request: chatRequest()}, &writer{}); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("dropped Stream() error=%v", err)
+	}
+}
+
+func TestStreamRequestsIncludeUsageAndCapturesIt(t *testing.T) {
+	var includeUsage bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			StreamOptions struct {
+				IncludeUsage bool `json:"include_usage"`
+			} `json:"stream_options"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		includeUsage = body.StreamOptions.IncludeUsage
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"id\":\"s1\",\"model\":\"model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n"))
+		_, _ = w.Write([]byte("data: {\"id\":\"s1\",\"model\":\"model\",\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":5,\"total_tokens\":105,\"prompt_tokens_details\":{\"cached_tokens\":90}}}\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	output := &writer{}
+	if err := connectorFor(t, server, time.Second).Stream(context.Background(), contracts.InvocationRequest{Request: chatRequest()}, output); err != nil {
+		t.Fatal(err)
+	}
+	if !includeUsage {
+		t.Fatal("stream request did not ask for include_usage")
+	}
+	var usage *interaction.UnifiedUsage
+	for _, event := range output.events {
+		if event.Usage != nil {
+			usage = event.Usage
+		}
+	}
+	if usage == nil || usage.InputTokens != 10 || usage.CacheReadTokens != 90 || usage.OutputTokens != 5 || usage.TotalTokens() != 105 {
+		t.Fatalf("stream usage = %+v", usage)
+	}
+}
+
+func TestStreamRetriesWithoutStreamOptionsWhenRejected(t *testing.T) {
+	var calls atomic.Int32
+	var secondHasOptions atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]json.RawMessage
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		call := calls.Add(1)
+		_, hasOptions := body["stream_options"]
+		if call == 1 && hasOptions {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Unrecognized request argument supplied: stream_options","code":"invalid_request_error"}}`))
+			return
+		}
+		if call > 1 {
+			secondHasOptions.Store(hasOptions)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"id\":\"s1\",\"model\":\"model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	output := &writer{}
+	if err := connectorFor(t, server, time.Second).Stream(context.Background(), contracts.InvocationRequest{Request: chatRequest()}, output); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 || secondHasOptions.Load() {
+		t.Fatalf("calls=%d secondHasStreamOptions=%t", calls.Load(), secondHasOptions.Load())
+	}
+	delivered := ""
+	for _, event := range output.events {
+		delivered += event.Delta
+	}
+	if delivered != "ok" {
+		t.Fatalf("delivered = %q", delivered)
+	}
+}
+
+func TestStreamHandlesLargeSSEDataLine(t *testing.T) {
+	content := strings.Repeat("x", 200<<10)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		payload, _ := json.Marshal(map[string]any{
+			"id": "s1", "model": "model",
+			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": content}, "finish_reason": "stop"}},
+		})
+		_, _ = w.Write([]byte("data: " + string(payload) + "\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	output := &writer{}
+	if err := connectorFor(t, server, time.Second).Stream(context.Background(), contracts.InvocationRequest{Request: chatRequest()}, output); err != nil {
+		t.Fatal(err)
+	}
+	var delivered strings.Builder
+	for _, event := range output.events {
+		delivered.WriteString(event.Delta)
+	}
+	if delivered.String() != content {
+		t.Fatalf("delivered %d bytes, want %d", delivered.Len(), len(content))
 	}
 }
 

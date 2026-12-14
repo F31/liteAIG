@@ -2,7 +2,6 @@
 package anthropic
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -15,6 +14,7 @@ import (
 	protocol "github.com/F31/liteAIG/internal/access/protocol/anthropic"
 	"github.com/F31/liteAIG/internal/kernel/contracts"
 	"github.com/F31/liteAIG/internal/kernel/interaction"
+	"github.com/F31/liteAIG/internal/platform/httpx"
 )
 
 type SecretResolver interface {
@@ -91,7 +91,7 @@ func (c *Connector) Stream(ctx context.Context, request contracts.InvocationRequ
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return c.statusError(response)
 	}
-	scanner := bufio.NewScanner(response.Body)
+	scanner := httpx.NewSSEScanner(response.Body)
 	done := false
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -147,7 +147,7 @@ func (c *Connector) NormalizeError(err error) *contracts.UpstreamError {
 	if errors.As(err, &upstream) {
 		return upstream
 	}
-	return &contracts.UpstreamError{Code: "upstream_transport_error", Retryable: errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF), Message: "upstream request failed"}
+	return &contracts.UpstreamError{Code: "upstream_transport_error", Retryable: httpx.IsRetryableTransportError(err), Message: "upstream request failed"}
 }
 func (c *Connector) do(ctx context.Context, body []byte, stream bool) (*http.Response, error) {
 	callCtx := ctx
@@ -184,8 +184,8 @@ func (c *Connector) do(ctx context.Context, body []byte, stream bool) (*http.Res
 	return response, nil
 }
 func (c *Connector) statusError(response *http.Response) error {
-	io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-	return &contracts.UpstreamError{Code: "upstream_http_error", StatusCode: response.StatusCode, Retryable: response.StatusCode == 429 || response.StatusCode >= 500, Message: http.StatusText(response.StatusCode)}
+	status := httpx.ClassifyResponse(response)
+	return &contracts.UpstreamError{Code: "upstream_http_error", StatusCode: response.StatusCode, Retryable: status.Retryable, Failover: status.Failover, Unavailable: status.Unavailable, UnavailableReason: status.UnavailableReason, ProviderCode: status.ProviderCode, Message: http.StatusText(response.StatusCode)}
 }
 
 type cancelBody struct {

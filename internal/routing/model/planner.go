@@ -33,6 +33,13 @@ type Input struct {
 	Health        map[string]bool
 	Circuit       CircuitView
 	Metrics       map[string]DeploymentMetrics
+	// PreferredDeployment is the conversation's last successful deployment.
+	// When still eligible it is placed first so follow-up turns reuse the
+	// provider's prompt cache; hard constraints are never bypassed.
+	PreferredDeployment string
+	// Unavailable maps deploymentID to its active cooldown reason. Such
+	// deployments stay in the plan as a last resort but are moved to the end.
+	Unavailable map[string]string
 }
 
 // DeploymentMetrics carries soft-scoring inputs observed per deployment.
@@ -165,12 +172,66 @@ func (p *Planner) Plan(input Input) (*RoutePlan, error) {
 		return &RoutePlan{tenantSnapshotVersion: input.Snapshot.Version, policyVersion: policy.Version, logicalModel: input.LogicalModel, routePolicyID: policy.ID, evidence: evidence}, ErrNoEligibleDeployment
 	}
 	order, scores, breakdowns := p.order(policy, input, eligible)
+	if input.PreferredDeployment != "" {
+		order = preferDeployment(order, input.PreferredDeployment, breakdowns)
+	}
+	order = deprioritizeUnavailable(order, input.Unavailable, breakdowns)
 	for i := range evidence {
 		evidence[i].SelectionScore = scores[evidence[i].DeploymentID]
 		evidence[i].ScoreBreakdown = breakdowns[evidence[i].DeploymentID]
 	}
 	return &RoutePlan{tenantSnapshotVersion: input.Snapshot.Version, policyVersion: policy.Version, logicalModel: input.LogicalModel, routePolicyID: policy.ID, selected: order[0], fallback: order, evidence: evidence}, nil
 }
+
+// preferDeployment moves an eligible sticky deployment to the front without
+// dropping any fallback, and notes why in the candidate's score breakdown.
+func preferDeployment(order []string, preferred string, breakdowns map[string]map[string]float64) []string {
+	for index, id := range order {
+		if id != preferred {
+			continue
+		}
+		if index > 0 {
+			reordered := make([]string, 0, len(order))
+			reordered = append(reordered, id)
+			reordered = append(reordered, order[:index]...)
+			reordered = append(reordered, order[index+1:]...)
+			order = reordered
+		}
+		if breakdowns[preferred] == nil {
+			breakdowns[preferred] = map[string]float64{}
+		}
+		breakdowns[preferred]["affinity"] = 1
+		return order
+	}
+	return order
+}
+
+// deprioritizeUnavailable moves deployments in cooldown to the end while
+// keeping them in the fallback list as a last resort, and notes the reason in
+// the candidate's score breakdown.
+func deprioritizeUnavailable(order []string, unavailable map[string]string, breakdowns map[string]map[string]float64) []string {
+	if len(unavailable) == 0 {
+		return order
+	}
+	available := make([]string, 0, len(order))
+	var cooling []string
+	for _, id := range order {
+		if reason := unavailable[id]; reason != "" {
+			cooling = append(cooling, id)
+			if breakdowns[id] == nil {
+				breakdowns[id] = map[string]float64{}
+			}
+			breakdowns[id]["unavailable_cooldown"] = 1
+			continue
+		}
+		available = append(available, id)
+	}
+	if len(cooling) == 0 {
+		return order
+	}
+	return append(available, cooling...)
+}
+
 func (p *Planner) order(policy runtime.RoutePolicy, input Input, items []runtime.Deployment) ([]string, map[string]float64, map[string]map[string]float64) {
 	scores := map[string]float64{}
 	breaks := map[string]map[string]float64{}

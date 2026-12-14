@@ -86,6 +86,23 @@ func TestVertexInvokeAnthropicCompatible(t *testing.T) {
 	}
 }
 
+func TestVertexDerivesProjectIDFromServiceAccount(t *testing.T) {
+	var gotPath string
+	_, connector := newTestVertex(t, func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.EscapedPath()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg-vtx","type":"message","role":"assistant","model":"claude","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`))
+	})
+	connector.config.ProjectID = ""
+	_, err := connector.Invoke(context.Background(), contracts.InvocationRequest{Request: &interaction.UnifiedRequest{Kind: interaction.RequestChat, Model: "claude", Chat: &interaction.ChatPayload{MaxOutputTokens: intPtr(16), Messages: []interaction.Message{{Role: "user", Content: "hi"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(gotPath, "/v1/projects/proj/locations/us-central1/") {
+		t.Fatalf("path = %q", gotPath)
+	}
+}
+
 func TestVertexMalformedCredentialFails(t *testing.T) {
 	_, connector := newTestVertex(t, func(w http.ResponseWriter, r *http.Request) {})
 	connector.secrets = memorySecrets{"secret://sa": []byte("not-a-service-account")}

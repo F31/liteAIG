@@ -24,6 +24,25 @@ func (s secrets) Resolve(_ context.Context, ref string) ([]byte, error) {
 	return value, nil
 }
 
+func TestGeminiCachedTokensAreNormalized(t *testing.T) {
+	body := `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":90,"candidatesTokenCount":5,"totalTokenCount":105}}`
+	response, err := decode(strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := response.Usage
+	if usage.InputTokens != 10 || usage.CacheReadTokens != 90 || usage.CachedInputTokens != 90 || usage.OutputTokens != 5 || usage.TotalTokens() != 105 || usage.Source != interaction.UsageProvider {
+		t.Fatalf("usage = %+v", usage)
+	}
+	event, err := decodeStreamEvent([]byte(body))
+	if err != nil || event == nil || event.Usage == nil {
+		t.Fatalf("stream event = %+v, %v", event, err)
+	}
+	if event.Usage.InputTokens != 10 || event.Usage.CacheReadTokens != 90 || event.Usage.TotalTokens() != 105 {
+		t.Fatalf("stream usage = %+v", event.Usage)
+	}
+}
+
 func TestInvokeGeminiGenerateContent(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1beta/models/gemini-1.5-pro:generateContent" {

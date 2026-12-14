@@ -66,6 +66,17 @@ func TestDecodeResponsesAcceptsInputTextAndInputImageAliases(t *testing.T) {
 	}
 }
 
+func TestDecodeResponsesAcceptsInputImageStringURL(t *testing.T) {
+	request, err := DecodeResponsesBytes([]byte(`{"model":"m","input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := request.Chat.Messages[0]
+	if len(user.Parts) != 1 || user.Parts[0].MediaType != "image/png" || user.Parts[0].DataURL != "data:image/png;base64,AAAA" {
+		t.Fatalf("user parts = %+v", user.Parts)
+	}
+}
+
 func TestEncodeResponsesResponseShape(t *testing.T) {
 	response := &interaction.UnifiedResponse{
 		ID: "resp_1", Model: "gpt-x", CreatedAt: time.Unix(1700000000, 0),

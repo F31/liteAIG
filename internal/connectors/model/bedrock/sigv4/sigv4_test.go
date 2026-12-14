@@ -21,8 +21,8 @@ func TestSignAddsAuthorizationAndAmzHeaders(t *testing.T) {
 	if !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20230101/us-east-1/bedrock/aws4_request") {
 		t.Fatalf("authorization header = %q", auth)
 	}
-	if !strings.Contains(auth, "SignedHeaders=x-amz-content-sha256;x-amz-date") {
-		t.Fatalf("signed headers missing: %q", auth)
+	if !strings.Contains(auth, "SignedHeaders=host;x-amz-content-sha256;x-amz-date") {
+		t.Fatalf("signed headers missing host: %q", auth)
 	}
 	if req.Header.Get("X-Amz-Content-Sha256") == "" || req.Header.Get("X-Amz-Date") != "20230101T000000Z" {
 		t.Fatalf("amz headers missing: date=%q sha=%q", req.Header.Get("X-Amz-Date"), req.Header.Get("X-Amz-Content-Sha256"))

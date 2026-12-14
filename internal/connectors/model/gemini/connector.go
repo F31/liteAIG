@@ -2,7 +2,6 @@
 package gemini
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/F31/liteAIG/internal/kernel/contracts"
 	"github.com/F31/liteAIG/internal/kernel/interaction"
+	"github.com/F31/liteAIG/internal/platform/httpx"
 )
 
 type SecretResolver interface {
@@ -95,7 +95,7 @@ func (c *Connector) Stream(ctx context.Context, request contracts.InvocationRequ
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return statusError(response)
 	}
-	scanner := bufio.NewScanner(response.Body)
+	scanner := httpx.NewSSEScanner(response.Body)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
@@ -147,7 +147,7 @@ func (c *Connector) NormalizeError(err error) *contracts.UpstreamError {
 	if errors.As(err, &upstream) {
 		return upstream
 	}
-	return &contracts.UpstreamError{Code: "upstream_transport_error", Retryable: errors.Is(err, context.DeadlineExceeded), Message: "upstream request failed"}
+	return &contracts.UpstreamError{Code: "upstream_transport_error", Retryable: httpx.IsRetryableTransportError(err), Message: "upstream request failed"}
 }
 
 func (c *Connector) do(ctx context.Context, model string, body []byte, stream bool) (*http.Response, error) {
@@ -362,6 +362,32 @@ func geminiRole(role string) string {
 	return "user"
 }
 
+type usageMetadata struct {
+	PromptTokens        int64 `json:"promptTokenCount"`
+	CompletionTokens    int64 `json:"candidatesTokenCount"`
+	TotalTokens         int64 `json:"totalTokenCount"`
+	CachedContentTokens int64 `json:"cachedContentTokenCount"`
+}
+
+// toUnifiedUsage maps Gemini usage into the canonical shape: promptTokenCount
+// includes cached content, so cached tokens are removed from InputTokens and
+// priced separately as cache reads.
+func toUnifiedUsage(wire usageMetadata) interaction.UnifiedUsage {
+	input := wire.PromptTokens - wire.CachedContentTokens
+	if input < 0 {
+		input = 0
+	}
+	usage := interaction.UnifiedUsage{
+		InputTokens: input, OutputTokens: wire.CompletionTokens,
+		CacheReadTokens: wire.CachedContentTokens, CachedInputTokens: wire.CachedContentTokens,
+		Source: interaction.UsageProvider,
+	}
+	if usage.TotalTokens() == 0 && wire.TotalTokens > 0 {
+		usage.OutputTokens = wire.TotalTokens
+	}
+	return usage
+}
+
 func decode(reader io.Reader) (*interaction.UnifiedResponse, error) {
 	var wire struct {
 		Candidates []struct {
@@ -373,19 +399,12 @@ func decode(reader io.Reader) (*interaction.UnifiedResponse, error) {
 			} `json:"content"`
 			FinishReason string `json:"finishReason"`
 		} `json:"candidates"`
-		Usage struct {
-			PromptTokens     int64 `json:"promptTokenCount"`
-			CompletionTokens int64 `json:"candidatesTokenCount"`
-			TotalTokens      int64 `json:"totalTokenCount"`
-		} `json:"usageMetadata"`
+		Usage usageMetadata `json:"usageMetadata"`
 	}
 	if err := json.NewDecoder(reader).Decode(&wire); err != nil {
 		return nil, err
 	}
-	response := &interaction.UnifiedResponse{Usage: interaction.UnifiedUsage{InputTokens: wire.Usage.PromptTokens, OutputTokens: wire.Usage.CompletionTokens}}
-	if response.Usage.InputTokens+response.Usage.OutputTokens == 0 && wire.Usage.TotalTokens > 0 {
-		response.Usage.OutputTokens = wire.Usage.TotalTokens
-	}
+	response := &interaction.UnifiedResponse{Usage: toUnifiedUsage(wire.Usage)}
 	for i, candidate := range wire.Candidates {
 		var text strings.Builder
 		var calls []interaction.ToolCall
@@ -420,11 +439,7 @@ func decodeStreamEvent(data []byte) (*interaction.StreamEvent, error) {
 			} `json:"content"`
 			FinishReason string `json:"finishReason"`
 		} `json:"candidates"`
-		Usage struct {
-			PromptTokens     int64 `json:"promptTokenCount"`
-			CompletionTokens int64 `json:"candidatesTokenCount"`
-			TotalTokens      int64 `json:"totalTokenCount"`
-		} `json:"usageMetadata"`
+		Usage usageMetadata `json:"usageMetadata"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return nil, err
@@ -443,11 +458,9 @@ func decodeStreamEvent(data []byte) (*interaction.StreamEvent, error) {
 			event.StopReason = "tool_calls"
 		}
 	}
-	if wire.Usage.PromptTokens+wire.Usage.CompletionTokens+wire.Usage.TotalTokens > 0 {
-		event.Usage = &interaction.UnifiedUsage{InputTokens: wire.Usage.PromptTokens, OutputTokens: wire.Usage.CompletionTokens}
-		if event.Usage.InputTokens+event.Usage.OutputTokens == 0 && wire.Usage.TotalTokens > 0 {
-			event.Usage.OutputTokens = wire.Usage.TotalTokens
-		}
+	if wire.Usage.PromptTokens+wire.Usage.CompletionTokens+wire.Usage.TotalTokens+wire.Usage.CachedContentTokens > 0 {
+		usage := toUnifiedUsage(wire.Usage)
+		event.Usage = &usage
 	}
 	if event.Delta == "" && event.StopReason == "" && event.Usage == nil {
 		return nil, nil
@@ -463,8 +476,8 @@ func rawJSONOrEmpty(raw json.RawMessage) string {
 }
 
 func statusError(response *http.Response) error {
-	io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-	return &contracts.UpstreamError{Code: "upstream_http_error", StatusCode: response.StatusCode, Retryable: response.StatusCode == 429 || response.StatusCode >= 500, Message: http.StatusText(response.StatusCode)}
+	status := httpx.ClassifyResponse(response)
+	return &contracts.UpstreamError{Code: "upstream_http_error", StatusCode: response.StatusCode, Retryable: status.Retryable, Failover: status.Failover, Unavailable: status.Unavailable, UnavailableReason: status.UnavailableReason, ProviderCode: status.ProviderCode, Message: http.StatusText(response.StatusCode)}
 }
 
 type cancelBody struct {

@@ -20,6 +20,7 @@ import (
 	"github.com/F31/liteAIG/internal/connectors/model/bedrock/sigv4"
 	"github.com/F31/liteAIG/internal/kernel/contracts"
 	"github.com/F31/liteAIG/internal/kernel/interaction"
+	"github.com/F31/liteAIG/internal/platform/httpx"
 )
 
 type SecretResolver interface {
@@ -123,7 +124,7 @@ func (c *Connector) NormalizeError(err error) *contracts.UpstreamError {
 	if errors.As(err, &upstream) {
 		return upstream
 	}
-	return &contracts.UpstreamError{Code: "upstream_transport_error", Retryable: errors.Is(err, context.DeadlineExceeded), Message: "upstream request failed"}
+	return &contracts.UpstreamError{Code: "upstream_transport_error", Retryable: httpx.IsRetryableTransportError(err), Message: "upstream request failed"}
 }
 
 // encode renders the Anthropic-compatible Bedrock payload: the Anthropic
@@ -194,9 +195,8 @@ func parseCredentials(data []byte) (sigv4.Credentials, error) {
 }
 
 func (c *Connector) statusError(response *http.Response) error {
-	io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-	retryable := response.StatusCode == 429 || response.StatusCode >= 500
-	return &contracts.UpstreamError{Code: "upstream_http_error", StatusCode: response.StatusCode, Retryable: retryable, Message: http.StatusText(response.StatusCode)}
+	status := httpx.ClassifyResponse(response)
+	return &contracts.UpstreamError{Code: "upstream_http_error", StatusCode: response.StatusCode, Retryable: status.Retryable, Failover: status.Failover, Unavailable: status.Unavailable, UnavailableReason: status.UnavailableReason, ProviderCode: status.ProviderCode, Message: http.StatusText(response.StatusCode)}
 }
 
 type cancelBody struct {

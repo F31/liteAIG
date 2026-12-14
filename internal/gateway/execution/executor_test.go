@@ -99,6 +99,24 @@ func TestRetryFallbackAndBusinessError(t *testing.T) {
 		t.Fatalf("business Execute()=%+v,%v secondCalls=%d", result, err, second.calls)
 	}
 }
+func TestDeploymentUnavailableFailsOverWithoutSameDeploymentRetry(t *testing.T) {
+	snapshot, plan := routeFixture(t)
+	unavailable := &contracts.UpstreamError{Code: "upstream_http_error", StatusCode: 404, Retryable: false, Failover: true, Unavailable: true, UnavailableReason: "model_not_found", Message: "Not Found"}
+	first := &fakeInvoker{errors: []error{unavailable}}
+	second := &fakeInvoker{}
+	executor := New(policy(), StaticResolver{"a": first, "b": second}, nil, noSleep{}, nil)
+	result, err := executor.Execute(context.Background(), plan, snapshot, &interaction.UnifiedRequest{})
+	if err != nil || result.DeploymentID != "b" {
+		t.Fatalf("Execute()=%+v,%v", result, err)
+	}
+	if first.calls != 1 || second.calls != 1 || len(result.Attempts) != 2 {
+		t.Fatalf("first=%d second=%d attempts=%+v", first.calls, second.calls, result.Attempts)
+	}
+	if !result.Attempts[0].Unavailable || result.Attempts[0].UnavailableReason != "model_not_found" || result.Attempts[0].Retryable {
+		t.Fatalf("attempt = %+v", result.Attempts[0])
+	}
+}
+
 func TestStreamCommitPreventsReplay(t *testing.T) {
 	snapshot, plan := routeFixture(t)
 	first := &fakeInvoker{stream: func(ctx context.Context, w contracts.StreamWriter) error {
@@ -133,6 +151,55 @@ func TestStreamAttemptsCarryCredentialAndOutcome(t *testing.T) {
 }
 
 // A healthy long stream must not inherit the non-streaming attempt budget.
+type sequencePicker struct {
+	ids  []string
+	next int
+}
+
+func (p *sequencePicker) Next() (string, error) {
+	if p.next >= len(p.ids) {
+		return "", errors.New("exhausted")
+	}
+	id := p.ids[p.next]
+	p.next++
+	return id, nil
+}
+
+func TestExecuteStreamWithPoolRotatesCredentials(t *testing.T) {
+	snapshot := runtime.NewTenantSnapshot(runtime.TenantSnapshotData{
+		TenantID: "t", TenantRef: "ref", Version: 1,
+		Projects:        []runtime.Project{{ID: "p", Status: "active"}},
+		Providers:       []runtime.Provider{{ID: "provider", Status: "enabled"}},
+		Credentials:     []runtime.Credential{{ID: "cred-a", ProviderID: "provider", Status: "enabled"}, {ID: "cred-b", ProviderID: "provider", Status: "enabled"}},
+		CredentialPools: []runtime.CredentialPool{{ID: "pool", ProviderID: "provider", Strategy: "round_robin", Members: []runtime.PoolMember{{CredentialID: "cred-a"}, {CredentialID: "cred-b"}}}},
+		Deployments:     []runtime.Deployment{{ID: "a", ProviderID: "provider", PoolID: "pool", Status: "enabled"}},
+		RoutePolicies:   []runtime.RoutePolicy{{ID: "route", ProjectID: "p", Strategy: "priority", DeploymentIDs: []string{"a"}, Version: 1}},
+		LogicalModels:   []runtime.LogicalModel{{Alias: "model", RoutePolicyID: "route"}},
+	})
+	plan, err := (&routing.Planner{}).Plan(routing.Input{Snapshot: snapshot, LogicalModel: "model", ProjectID: "p", RequestID: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing := &fakeInvoker{stream: func(context.Context, contracts.StreamWriter) error {
+		return &contracts.UpstreamError{Code: "rate_limited", StatusCode: 429, Retryable: true, Message: "limited"}
+	}}
+	healthy := &fakeInvoker{stream: func(ctx context.Context, w contracts.StreamWriter) error {
+		return w.WriteChunk(ctx, contracts.StreamChunk{Event: interaction.StreamEvent{Delta: "ok"}})
+	}}
+	resolver := StaticResolver{"a:cred-a": failing, "a:cred-b": healthy}
+	executor := New(policy(), resolver, nil, noSleep{}, nil)
+	writer := &output{}
+	attempts, err := executor.ExecuteStreamWithPool(context.Background(), plan, snapshot, &interaction.UnifiedRequest{}, writer, func(runtime.Deployment) (CredentialPicker, error) {
+		return &sequencePicker{ids: []string{"cred-a", "cred-b"}}, nil
+	})
+	if err != nil || writer.count != 1 {
+		t.Fatalf("ExecuteStreamWithPool() attempts=%+v count=%d err=%v", attempts, writer.count, err)
+	}
+	if len(attempts) != 2 || attempts[0].CredentialID != "cred-a" || attempts[1].CredentialID != "cred-b" || attempts[1].Outcome != "success" {
+		t.Fatalf("attempts = %+v", attempts)
+	}
+}
+
 func TestLongStreamIsNotCutByAttemptTimeout(t *testing.T) {
 	snapshot, plan := routeFixture(t)
 	invoker := &fakeInvoker{stream: func(ctx context.Context, w contracts.StreamWriter) error {

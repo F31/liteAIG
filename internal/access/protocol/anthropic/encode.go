@@ -49,8 +49,10 @@ func EncodeResponse(response *interaction.UnifiedResponse, model string) ([]byte
 		"stop_reason":   stop,
 		"stop_sequence": nil,
 		"usage": map[string]int64{
-			"input_tokens":  response.Usage.InputTokens,
-			"output_tokens": response.Usage.OutputTokens,
+			"input_tokens":                response.Usage.InputTokens,
+			"output_tokens":               response.Usage.OutputTokens,
+			"cache_creation_input_tokens": response.Usage.CacheWriteTokens,
+			"cache_read_input_tokens":     response.Usage.CacheReadTokens,
 		},
 	}
 	return json.Marshal(wire)
@@ -84,23 +86,35 @@ type StreamEncoder struct {
 	textOpen  bool
 	toolIndex map[int]int // provider block index -> client block index
 	toolOpen  []int       // client block indices still open, in open order
+	usage     *interaction.UnifiedUsage
 }
 
 func NewStreamEncoder(model string) *StreamEncoder {
 	return &StreamEncoder{model: model, id: "msg_liteaig", textIndex: -1, toolIndex: map[int]int{}}
 }
 
-func (e *StreamEncoder) begin(frames *[]SSEEvent) {
+func (e *StreamEncoder) begin(frames *[]SSEEvent, usage *interaction.UnifiedUsage) {
 	if e.started {
 		return
 	}
 	e.started = true
+	startUsage := map[string]int64{"input_tokens": 0, "output_tokens": 0}
+	if usage != nil {
+		startUsage["input_tokens"] = usage.InputTokens
+		startUsage["output_tokens"] = usage.OutputTokens
+		if usage.CacheReadTokens > 0 {
+			startUsage["cache_read_input_tokens"] = usage.CacheReadTokens
+		}
+		if usage.CacheWriteTokens > 0 {
+			startUsage["cache_creation_input_tokens"] = usage.CacheWriteTokens
+		}
+	}
 	start := map[string]any{
 		"type": "message_start",
 		"message": map[string]any{
 			"id": e.id, "type": "message", "role": "assistant", "model": e.model,
 			"content": []any{}, "stop_reason": nil, "stop_sequence": nil,
-			"usage": map[string]int64{"input_tokens": 0, "output_tokens": 0},
+			"usage": startUsage,
 		},
 	}
 	startData, _ := json.Marshal(start)
@@ -141,7 +155,15 @@ func (e *StreamEncoder) closeText(frames *[]SSEEvent) {
 // Write encodes one normalized event into zero or more SSE frames.
 func (e *StreamEncoder) Write(event interaction.StreamEvent) ([]SSEEvent, error) {
 	var frames []SSEEvent
-	e.begin(&frames)
+	if event.Usage != nil {
+		if e.usage == nil {
+			usage := *event.Usage
+			e.usage = &usage
+		} else {
+			e.usage.Merge(*event.Usage)
+		}
+	}
+	e.begin(&frames, e.usage)
 
 	for _, call := range event.ToolCallDeltas {
 		if call.ID != "" {
@@ -178,8 +200,8 @@ func (e *StreamEncoder) Write(event interaction.StreamEvent) ([]SSEEvent, error)
 		e.closeText(&frames)
 		e.closeTools(&frames)
 		messageDelta := map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop, "stop_sequence": nil}}
-		if event.Usage != nil {
-			messageDelta["usage"] = map[string]int64{"output_tokens": event.Usage.OutputTokens}
+		if e.usage != nil {
+			messageDelta["usage"] = map[string]int64{"output_tokens": e.usage.OutputTokens}
 		}
 		deltaData, _ := json.Marshal(messageDelta)
 		frames = append(frames, SSEEvent{Name: "message_delta", Data: deltaData})

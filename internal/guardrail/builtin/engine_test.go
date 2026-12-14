@@ -20,6 +20,19 @@ func TestBlockAndRedactWithoutEventContent(t *testing.T) {
 	}
 }
 
+func TestMaskRuleCompiledWithoutStatelessRedaction(t *testing.T) {
+	engine, err := New(Policy{Version: 3, Rules: []Rule{{ID: "email", Kind: "pii", Pattern: `[a-z]+@[a-z]+\.com`, Action: "mask"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if engine.HasRules() {
+		t.Fatal("mask rule must be handled by the stateful masker, not the fast engine")
+	}
+	if got := engine.Evaluate("a@b.com").Content; got != "a@b.com" {
+		t.Fatalf("stateless engine altered mask rule content: %q", got)
+	}
+}
+
 func TestPIIAndPromptInjectionRules(t *testing.T) {
 	engine, err := New(Policy{Version: 2, Rules: []Rule{
 		{ID: "email", Kind: "pii", Pattern: `[a-z]+@[a-z]+\.com`, Action: "redact"},

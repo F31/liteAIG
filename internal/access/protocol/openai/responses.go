@@ -158,7 +158,7 @@ func EncodeResponsesResponse(response *interaction.UnifiedResponse, model string
 	}
 	if usage := response.Usage; usage.TotalTokens() > 0 || usage.CacheReadTokens > 0 || usage.InputTokens > 0 || usage.OutputTokens > 0 {
 		payload.Usage = &usageWire{
-			InputTokens:  usage.InputTokens,
+			InputTokens:  usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens,
 			OutputTokens: usage.OutputTokens,
 			TotalTokens:  usage.TotalTokens(),
 		}

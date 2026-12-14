@@ -66,7 +66,7 @@ func EncodeChatResponse(response *interaction.UnifiedResponse, model string) ([]
 		ID:      valueOr(response.ID, "chatcmpl-liteaig"),
 		Model:   model,
 		Created: time.Now().Unix(),
-		Usage:   Usage{PromptTokens: response.Usage.InputTokens, CompletionTokens: response.Usage.OutputTokens, TotalTokens: response.Usage.TotalTokens()},
+		Usage:   toWireUsage(response.Usage),
 	}
 	for _, choice := range response.Choices {
 		finish := response.StopReason
@@ -98,7 +98,7 @@ func EncodeEmbeddingResponse(response *interaction.UnifiedResponse, model string
 	}
 	wire := embeddingResponseWire{
 		Model: model,
-		Usage: Usage{PromptTokens: response.Usage.InputTokens, CompletionTokens: response.Usage.OutputTokens, TotalTokens: response.Usage.TotalTokens()},
+		Usage: toWireUsage(response.Usage),
 	}
 	for i, vector := range response.Embeddings {
 		wire.Data = append(wire.Data, embeddingDataWire{Index: i, Embedding: vector})
@@ -150,7 +150,8 @@ func EncodeStreamChunk(event interaction.StreamEvent, model string) ([]byte, err
 	}
 	wire.Choices = []streamChunkChoice{choice}
 	if event.Usage != nil {
-		wire.Usage = &Usage{PromptTokens: event.Usage.InputTokens, CompletionTokens: event.Usage.OutputTokens, TotalTokens: event.Usage.TotalTokens()}
+		wireUsage := toWireUsage(*event.Usage)
+		wire.Usage = &wireUsage
 	}
 	return json.Marshal(wire)
 }

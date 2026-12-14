@@ -35,6 +35,11 @@ type providerProbe struct {
 // free-text "setup" label is invalid there even though SQLite accepts it.
 const setupActorID = "00000000-0000-4000-8000-000000000001"
 
+// catalogReader is the local or dynamically overlaid resource catalog.
+type catalogReader interface {
+	Catalog(context.Context) (catalog.ResourceCatalogView, error)
+}
+
 // realProviderSetup is the Setup wizard provider backend: it validates the
 // endpoint with a real health probe, stores the credential envelope-encrypted
 // in the secret vault, and discovers models from the live provider catalog.
@@ -48,7 +53,7 @@ type realProviderSetup struct {
 	cipher   *secrets.Cipher
 	http     *http.Client
 	policy   egress.Policy
-	catalog  *sqlrepo.ResourceCatalogRepository
+	catalog  catalogReader
 
 	mu     sync.Mutex
 	probes map[string]providerProbe
@@ -58,7 +63,7 @@ func newRealProviderSetup(
 	ids contracts.IDGenerator, clock contracts.Clock, tenancyRepo tenancy.Repository,
 	configService *config.Service, configRepo config.Repository,
 	vault *sqlrepo.SecretVault, cipher *secrets.Cipher, client *http.Client, policy egress.Policy,
-	catalog *sqlrepo.ResourceCatalogRepository,
+	catalog catalogReader,
 ) *realProviderSetup {
 	if client == nil {
 		client = egress.Client(egress.LitePolicy())
@@ -105,7 +110,7 @@ func (p *realProviderSetup) Register(ctx context.Context, scope tenancy.TenantSc
 	}
 
 	p.mu.Lock()
-	p.probes[providerID] = providerProbe{providerType: input.Type, endpoint: input.Endpoint, secretRef: secretRef}
+	p.probes[probeKey(scope, providerID)] = providerProbe{providerType: input.Type, endpoint: input.Endpoint, secretRef: secretRef}
 	p.mu.Unlock()
 	return setup.ProviderResult{ProviderID: providerID, SecretRef: secretRef}, nil
 }
@@ -138,10 +143,14 @@ func (p *realProviderSetup) DiscoverModels(ctx context.Context, scope tenancy.Te
 	return p.listModels(ctx, probe.providerType, probe.endpoint, secret)
 }
 
+func probeKey(scope tenancy.TenantScope, providerID string) string {
+	return scope.TenantID + "\x00" + providerID
+}
+
 func (p *realProviderSetup) lookup(scope tenancy.TenantScope, providerID string) (providerProbe, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	probe, ok := p.probes[providerID]
+	probe, ok := p.probes[probeKey(scope, providerID)]
 	return probe, ok
 }
 

@@ -68,13 +68,17 @@ func (s *Signer) signature(dateStamp, stringToSign string) string {
 }
 
 func canonicalRequest(request *http.Request, payloadHash string) string {
-	headers := request.Header
-	names := sortedHeaderNames(headers)
+	headers := canonicalHeaders(request)
+	names := make([]string, 0, len(headers))
+	for name := range headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	var canonicalHeaders strings.Builder
 	for _, name := range names {
-		canonicalHeaders.WriteString(strings.ToLower(name))
+		canonicalHeaders.WriteString(name)
 		canonicalHeaders.WriteString(":")
-		canonicalHeaders.WriteString(strings.TrimSpace(headers.Get(name)))
+		canonicalHeaders.WriteString(headers[name])
 		canonicalHeaders.WriteString("\n")
 	}
 	return strings.Join([]string{
@@ -82,30 +86,42 @@ func canonicalRequest(request *http.Request, payloadHash string) string {
 		canonicalURI(request.URL.Path),
 		canonicalQuery(request.URL.RawQuery),
 		canonicalHeaders.String(),
-		strings.Join(lowerCased(names), ";"),
+		strings.Join(names, ";"),
 		payloadHash,
 	}, "\n")
 }
 
 func signedHeaderNames(request *http.Request) string {
-	return strings.Join(lowerCased(sortedHeaderNames(request.Header)), ";")
-}
-
-func sortedHeaderNames(headers http.Header) []string {
+	headers := canonicalHeaders(request)
 	names := make([]string, 0, len(headers))
 	for name := range headers {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	return names
+	return strings.Join(names, ";")
 }
 
-func lowerCased(names []string) []string {
-	result := make([]string, len(names))
-	for i, name := range names {
-		result[i] = strings.ToLower(name)
+// canonicalHeaders includes the host header (Go keeps it on request.Host
+// instead of request.Header); AWS SigV4 requires host to be signed.
+func canonicalHeaders(request *http.Request) map[string]string {
+	headers := map[string]string{}
+	for name, values := range request.Header {
+		headers[strings.ToLower(name)] = collapseWhitespace(strings.Join(values, ","))
 	}
-	return result
+	host := request.Host
+	if host == "" && request.URL != nil {
+		host = request.URL.Host
+	}
+	if host != "" {
+		if _, exists := headers["host"]; !exists {
+			headers["host"] = collapseWhitespace(host)
+		}
+	}
+	return headers
+}
+
+func collapseWhitespace(value string) string {
+	return strings.Join(strings.Fields(value), " ")
 }
 
 // canonicalQuery re-encodes the raw query so keys and values are sorted and

@@ -109,6 +109,54 @@ func TestQuotaAwarePrefersAvailableQuota(t *testing.T) {
 	}
 }
 
+type paceState struct {
+	staticState
+	elapsed map[string]float64
+}
+
+func (s paceState) QuotaWindowElapsed(id string) float64 { return s.elapsed[id] }
+
+func TestQuotaAwarePacesByWindowReset(t *testing.T) {
+	state := paceState{
+		staticState: staticState{
+			eligible: map[string]bool{"a": true, "b": true, "c": true},
+			quota:    map[string][2]float64{"a": {50, 100}, "b": {50, 100}, "c": {100, 100}},
+		},
+		elapsed: map[string]float64{"a": 0.95, "b": 0.10, "c": 0.99},
+	}
+	pool, err := New(QuotaAware, []Member{{CredentialID: "a"}, {CredentialID: "b"}, {CredentialID: "c"}}, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order, err := pool.Order("key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a has the same remaining fraction as b but renews soonest, so spending
+	// its quota first wastes least; exhausted c sorts last.
+	want := []string{"a", "b", "c"}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Fatalf("order = %v, want %v", order, want)
+		}
+	}
+}
+
+func TestQuotaAwareTreatsUnconfiguredQuotaAsUnlimited(t *testing.T) {
+	state := staticState{
+		eligible: map[string]bool{"limited": true, "unlimited": true},
+		quota:    map[string][2]float64{"limited": {90, 100}, "unlimited": {0, 0}},
+	}
+	pool, err := New(QuotaAware, []Member{{CredentialID: "limited"}, {CredentialID: "unlimited"}}, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := pool.Select("key")
+	if err != nil || selected != "unlimited" {
+		t.Fatalf("selected = %q, %v (want unlimited)", selected, err)
+	}
+}
+
 func TestPickerRotatesUntilExhausted(t *testing.T) {
 	state := staticState{eligible: map[string]bool{"a": true, "b": true, "c": true}}
 	pool, err := New(RoundRobin, []Member{{CredentialID: "a"}, {CredentialID: "b"}, {CredentialID: "c"}}, state)

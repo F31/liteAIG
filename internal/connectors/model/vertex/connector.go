@@ -21,6 +21,7 @@ import (
 	"github.com/F31/liteAIG/internal/connectors/model/vertex/vertextoken"
 	"github.com/F31/liteAIG/internal/kernel/contracts"
 	"github.com/F31/liteAIG/internal/kernel/interaction"
+	"github.com/F31/liteAIG/internal/platform/httpx"
 )
 
 type SecretResolver interface {
@@ -75,8 +76,8 @@ func New(config Config, client *http.Client, secrets SecretResolver) (*Connector
 
 // rawPredictPath is the Vertex endpoint for Anthropic-compatible Claude
 // models. The publicly available publisher is "anthropic".
-func (c *Connector) rawPredictPath(model string) string {
-	return "/v1/projects/" + url.PathEscape(c.config.ProjectID) + "/locations/" + url.PathEscape(c.config.Location) + "/publishers/anthropic/models/" + url.PathEscape(model) + ":rawPredict"
+func (c *Connector) rawPredictPath(projectID, model string) string {
+	return "/v1/projects/" + url.PathEscape(projectID) + "/locations/" + url.PathEscape(c.config.Location) + "/publishers/anthropic/models/" + url.PathEscape(model) + ":rawPredict"
 }
 
 func (c *Connector) Invoke(ctx context.Context, request contracts.InvocationRequest) (*contracts.InvocationResponse, error) {
@@ -87,7 +88,7 @@ func (c *Connector) Invoke(ctx context.Context, request contracts.InvocationRequ
 	if err != nil {
 		return nil, err
 	}
-	response, err := c.do(ctx, c.rawPredictPath(request.Request.Model), body)
+	response, err := c.do(ctx, request.Request.Model, body)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +137,7 @@ func (c *Connector) NormalizeError(err error) *contracts.UpstreamError {
 	if errors.As(err, &upstream) {
 		return upstream
 	}
-	return &contracts.UpstreamError{Code: "upstream_transport_error", Retryable: errors.Is(err, context.DeadlineExceeded), Message: "upstream request failed"}
+	return &contracts.UpstreamError{Code: "upstream_transport_error", Retryable: httpx.IsRetryableTransportError(err), Message: "upstream request failed"}
 }
 
 // encode renders the Anthropic Messages payload plus the Vertex-specific
@@ -154,7 +155,7 @@ func (c *Connector) encode(request *interaction.UnifiedRequest) ([]byte, error) 
 	return json.Marshal(wire)
 }
 
-func (c *Connector) do(ctx context.Context, path string, body []byte) (*http.Response, error) {
+func (c *Connector) do(ctx context.Context, model string, body []byte) (*http.Response, error) {
 	callCtx, cancel := context.WithTimeout(ctx, c.config.RequestTimeout)
 	secret, err := c.secrets.Resolve(callCtx, c.config.SecretRef)
 	if err != nil {
@@ -168,8 +169,13 @@ func (c *Connector) do(ctx context.Context, path string, body []byte) (*http.Res
 		cancel()
 		return nil, err
 	}
-	if account.ProjectID != "" && c.config.ProjectID == "" {
-		c.config.ProjectID = account.ProjectID
+	projectID := c.config.ProjectID
+	if projectID == "" {
+		projectID = account.ProjectID
+	}
+	if projectID == "" {
+		cancel()
+		return nil, errors.New("Vertex project id is required")
 	}
 	key, err := vertextoken.ParsePrivateKey([]byte(account.PrivateKey))
 	if err != nil {
@@ -181,6 +187,7 @@ func (c *Connector) do(ctx context.Context, path string, body []byte) (*http.Res
 		cancel()
 		return nil, err
 	}
+	path := c.rawPredictPath(projectID, model)
 	request, err := http.NewRequestWithContext(callCtx, http.MethodPost, strings.TrimRight(c.config.BaseURL, "/")+path, bytes.NewReader(body))
 	if err != nil {
 		cancel()
@@ -221,9 +228,8 @@ func errorText(err error) string {
 }
 
 func (c *Connector) statusError(response *http.Response) error {
-	io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-	retryable := response.StatusCode == 429 || response.StatusCode >= 500
-	return &contracts.UpstreamError{Code: "upstream_http_error", StatusCode: response.StatusCode, Retryable: retryable, Message: http.StatusText(response.StatusCode)}
+	status := httpx.ClassifyResponse(response)
+	return &contracts.UpstreamError{Code: "upstream_http_error", StatusCode: response.StatusCode, Retryable: status.Retryable, Failover: status.Failover, Unavailable: status.Unavailable, UnavailableReason: status.UnavailableReason, ProviderCode: status.ProviderCode, Message: http.StatusText(response.StatusCode)}
 }
 
 type cancelBody struct {

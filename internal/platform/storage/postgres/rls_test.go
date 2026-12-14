@@ -116,6 +116,24 @@ func TestRLSPlatformRoleBypassesForControlledOps(t *testing.T) {
 
 var _ = sql.ErrNoRows
 
+func TestEnableRLSConcurrentReplicas(t *testing.T) {
+	db := openFreshDatabase(t)
+	defer db.Close()
+	ctx := context.Background()
+	if err := migrations.Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		go func() { errs <- EnableRLS(ctx, db) }()
+	}
+	for i := 0; i < 4; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent EnableRLS failed: %v", err)
+		}
+	}
+}
+
 func TestTenantRouterSelectsRLSPoolFromContext(t *testing.T) {
 	db, dsn := testutil.IsolatedDatabase(t)
 	defer db.Close()

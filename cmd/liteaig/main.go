@@ -41,6 +41,8 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 	gatewayRPM := flags.Int("gateway-rpm", 0, "max gateway requests per tenant+project per minute (default 600)")
 	gatewayBurst := flags.Int("gateway-burst", 0, "gateway token-bucket burst (default: equal to --gateway-rpm)")
 	gatewayTPM := flags.Int64("gateway-tpm", 0, "max tokens per tenant+project per minute (0 disables TPM metering)")
+	routingAffinityTTL := flags.Duration("routing-affinity-ttl", 0, "conversation affinity sticky TTL (default 30m)")
+	routingUnavailableTTL := flags.Duration("routing-unavailable-ttl", 0, "deployment unavailable cooldown TTL (default 60s)")
 	gatewayMaxBodyBytes := flags.Int64("gateway-max-body-bytes", 0, "max inbound data-plane request body bytes (default 1 MiB; raise for audio/vision/files)")
 	semanticCacheCapacity := flags.Int("semantic-cache-capacity", 0, "max vectors in the in-process semantic cache (default 1024)")
 	semanticCacheTTL := flags.Duration("semantic-cache-ttl", 0, "semantic vector TTL; 0 keeps vectors until evicted")
@@ -127,6 +129,15 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
+	// Install the signal handler before serving /healthz or composing storage:
+	// a SIGTERM during startup must drain/exit cleanly, not kill the process
+	// with the default handler.
+	var signalChannel <-chan struct{}
+	if len(signals) > 0 {
+		signalChannel = signals[0]
+	} else {
+		signalChannel = installSignalChannel()
+	}
 
 	// runtimeReady gates /readyz on the data plane having a loaded tenant
 	// runtime. liteRef is written after composition (below) and read
@@ -208,6 +219,8 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 			GatewayRPM:                *gatewayRPM,
 			GatewayBurst:              *gatewayBurst,
 			GatewayTPM:                *gatewayTPM,
+			AffinityTTL:               *routingAffinityTTL,
+			UnavailableTTL:            *routingUnavailableTTL,
 			GatewayMaxBodyBytes:       *gatewayMaxBodyBytes,
 			SemanticCacheCapacity:     *semanticCacheCapacity,
 			SemanticCacheTTL:          *semanticCacheTTL,
@@ -265,12 +278,6 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 
 	fmt.Fprintf(stdout, "liteaig %s mode=%s gateway=%t control=%t ready-addr=%s admin-addr=%s gateway-addr=%s management=%t oidc=%t analytics=%t mail=%t coordinator=%t\n", version, plan.Mode, plan.Gateway, plan.Control, *readyAddr, *adminAddr, *gatewayAddr, admin != nil, *oidcIssuer != "", *analyticsBaseURL != "" && *analyticsTable != "", *smtpHost != "", *coordinatorURL != "")
 
-	var signalChannel <-chan struct{}
-	if len(signals) > 0 {
-		signalChannel = signals[0]
-	} else {
-		signalChannel = installSignalChannel()
-	}
 	if err := lifecycle.WaitForSignal(context.Background(), signalChannel); err != nil {
 		fmt.Fprintln(stderr, "drain:", err)
 		return 1

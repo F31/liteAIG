@@ -107,8 +107,14 @@ type Project struct {
 
 type Provider struct {
 	ID, OwnerScope, Type, Endpoint, Status string
+	ParameterMode                          string
+	SupportedParameters                    []string
+	PassthroughParameters                  []string
 }
-type Credential struct{ ID, ProviderID, OwnerScope, SecretRef, Status string }
+type Credential struct {
+	ID, ProviderID, OwnerScope, SecretRef, Status string
+	QuotaTokens, QuotaWindowSeconds               int64
+}
 type Deployment struct {
 	ID, ProviderID, CredentialID, UpstreamModel, DataRegion, Status string
 	PoolID                                                          string
@@ -325,6 +331,12 @@ func cloneProject(value Project) Project {
 	return value
 }
 
+func cloneProvider(value Provider) Provider {
+	value.SupportedParameters = cloneStrings(value.SupportedParameters)
+	value.PassthroughParameters = cloneStrings(value.PassthroughParameters)
+	return value
+}
+
 func cloneDeployment(value Deployment) Deployment {
 	value.Capabilities = cloneStrings(value.Capabilities)
 	return value
@@ -440,7 +452,7 @@ func NewTenantSnapshot(data TenantSnapshotData) *TenantRuntimeSnapshot {
 		snapshot.projects[item.ID] = cloneProject(item)
 	}
 	for _, item := range data.Providers {
-		snapshot.providers[item.ID] = item
+		snapshot.providers[item.ID] = cloneProvider(item)
 	}
 	for _, item := range data.Credentials {
 		snapshot.credentials[item.ID] = item
@@ -588,7 +600,7 @@ func (s *TenantRuntimeSnapshot) Project(id string) (Project, bool) {
 }
 func (s *TenantRuntimeSnapshot) Provider(id string) (Provider, bool) {
 	value, ok := s.providers[id]
-	return value, ok
+	return cloneProvider(value), ok
 }
 func (s *TenantRuntimeSnapshot) Credential(id string) (Credential, bool) {
 	value, ok := s.credentials[id]

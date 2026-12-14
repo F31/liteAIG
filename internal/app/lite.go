@@ -30,6 +30,7 @@ import (
 	"github.com/F31/liteAIG/internal/finops/accounting"
 	"github.com/F31/liteAIG/internal/gateway/admission"
 	gatewayapproval "github.com/F31/liteAIG/internal/gateway/approval"
+	"github.com/F31/liteAIG/internal/gateway/middleware"
 	"github.com/F31/liteAIG/internal/gateway/playground"
 	gatewayserver "github.com/F31/liteAIG/internal/gateway/server"
 	"github.com/F31/liteAIG/internal/guardrail"
@@ -44,6 +45,7 @@ import (
 	"github.com/F31/liteAIG/internal/observability/alert"
 	"github.com/F31/liteAIG/internal/observability/audit"
 	"github.com/F31/liteAIG/internal/platform/bundle"
+	"github.com/F31/liteAIG/internal/platform/catalogfeed"
 	"github.com/F31/liteAIG/internal/platform/egress"
 	"github.com/F31/liteAIG/internal/platform/id"
 	"github.com/F31/liteAIG/internal/platform/lkg"
@@ -98,6 +100,24 @@ type LiteOptions struct {
 	// the built-in default. Audio/vision/file endpoints usually need a larger
 	// value than plain chat traffic.
 	GatewayMaxBodyBytes int64
+
+	// AffinityTTL and UnavailableTTL tune the in-memory/Redis routing state
+	// windows. Zero uses the built-in defaults (30m conversation affinity,
+	// 60s deployment-unavailable cooldown); negative values are rejected.
+	AffinityTTL    time.Duration
+	UnavailableTTL time.Duration
+
+	// DynamicCatalogURL optionally overlays a versioned external provider/model
+	// catalog feed on the local resource catalog. DynamicCatalogSHA256 pins
+	// the feed body digest; DynamicCatalogTTL bounds the refresh interval.
+	DynamicCatalogURL    string
+	DynamicCatalogSHA256 string
+	DynamicCatalogTTL    time.Duration
+
+	// Middleware registers operator-compiled request/response hooks. Only the
+	// explicitly registered hooks run, each on a cloned payload with a bounded
+	// timeout and fail-open/fail-closed policy.
+	Middleware []middleware.Registration
 
 	// SemanticCacheCapacity and SemanticCacheTTL bound the in-process semantic
 	// vector index. Zero capacity uses the built-in default; zero TTL disables
@@ -765,8 +785,22 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	var resourceCatalog catalogReader = foundation.store.ResourceCatalog
+	if options.DynamicCatalogURL != "" {
+		feed, feedErr := catalogfeed.New(catalogfeed.Config{
+			Base: foundation.store.ResourceCatalog, URL: options.DynamicCatalogURL,
+			SHA256: options.DynamicCatalogSHA256, TTL: options.DynamicCatalogTTL,
+			Client: egressClient, Clock: time.Now,
+			OnError: func(err error) { log.Printf("lite: dynamic catalog refresh failed: %v", err) },
+		})
+		if feedErr != nil {
+			_ = db.Close()
+			return nil, feedErr
+		}
+		resourceCatalog = feed
+	}
 	prober := newProviderProber(egressClient, foundation.secretProvider)
-	providerSetup := newRealProviderSetup(foundation.ids, foundation.clock, tenancyRepo, configService, configRepo, foundation.secretVault, foundation.cipher, egressClient, appPolicy, foundation.store.ResourceCatalog)
+	providerSetup := newRealProviderSetup(foundation.ids, foundation.clock, tenancyRepo, configService, configRepo, foundation.secretVault, foundation.cipher, egressClient, appPolicy, resourceCatalog)
 	live := backend.NewLiveBus()
 	// Standard tier coordination: when a --coordinator redis:// URL is set, the
 	// budget ledger, concurrency leases, and inflight counters are backed by
@@ -902,7 +936,7 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	if options.ProviderTimeout > 0 {
 		execPolicy.ProviderTimeout = options.ProviderTimeout
 	}
-	pipeline, err := newLitePipeline(accountingRepo, live, foundation.ids, foundation.clock, egressClient, foundation.secretProvider, appPolicy, settlementCurrency, lifecycle.Streams(), approvalCheckpoint, events, rate.Policy{RequestsPerMinute: options.GatewayRPM, Burst: options.GatewayBurst}, options.GatewayTPM, prober.Probe, coord, execPolicy)
+	pipeline, err := newLitePipeline(accountingRepo, live, foundation.ids, foundation.clock, egressClient, foundation.secretProvider, appPolicy, settlementCurrency, lifecycle.Streams(), approvalCheckpoint, events, rate.Policy{RequestsPerMinute: options.GatewayRPM, Burst: options.GatewayBurst}, options.GatewayTPM, prober.Probe, coord, execPolicy, options.AffinityTTL, options.UnavailableTTL)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
@@ -911,6 +945,28 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	pipeline.metricSink = metricSink
 	pipeline.externalGuardrail = externalGuardrail
 	pipeline.externalFailMode = externalFailMode
+	middlewareChain, err := middleware.NewChain(options.Middleware)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if middlewareChain != nil {
+		middlewareChain.SetObserver(func(ctx context.Context, failure middleware.Failure) {
+			if pipeline.events == nil || pipeline.ids == nil || pipeline.clock == nil {
+				return
+			}
+			id, idErr := pipeline.ids.New()
+			if idErr != nil {
+				return
+			}
+			_ = pipeline.events.Emit(ctx, contracts.DomainEvent{
+				ID: id, Kind: "middleware.failure", OccurredAt: pipeline.clock.Now(),
+				TenantID: failure.TenantID, ProjectID: failure.ProjectID, RequestID: failure.RequestID,
+				Attributes: map[string]string{"hook": failure.Hook, "phase": failure.Phase, "mode": string(failure.Mode), "reason": failure.Reason},
+			})
+		})
+		pipeline.middleware = middlewareChain
+	}
 	pipeline.semantic = cache.NewMemorySemanticStoreWithConfig(cache.MemorySemanticConfig{
 		Capacity: options.SemanticCacheCapacity, TTL: options.SemanticCacheTTL,
 	})
@@ -1055,7 +1111,7 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 		return auditRecorder.RecordSystem(ctx, actorID, action, resourceType, resourceID)
 	}
 	controlBackend := backend.NewControlBackend(
-		configService, accountingRepo, foundation.store.ResourceCatalog, alertService, alertStore, registry,
+		configService, accountingRepo, resourceCatalog, alertService, alertStore, registry,
 		liteCircuits{}, live,
 		func(ctx context.Context, scope tenancy.TenantScope, limit int) ([]backend.SecurityEventView, error) {
 			return listSecurityEvents(ctx, securityEvents, scope, limit)

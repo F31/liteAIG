@@ -34,6 +34,9 @@ type RuntimeBundle struct {
 // Payload is the canonical, checksummed serialization of a bundle's metadata and
 // snapshot. The signature covers this payload.
 func (b *RuntimeBundle) Payload() ([]byte, error) {
+	if b == nil || b.Snapshot == nil {
+		return nil, errors.New("bundle has no snapshot to sign")
+	}
 	type wire struct {
 		SchemaVersion        string
 		TenantID, TenantRef  string
@@ -42,12 +45,13 @@ func (b *RuntimeBundle) Payload() ([]byte, error) {
 		SystemRuntimeVersion int64
 		PublishedAt          time.Time
 		Snapshot             *runtime.TenantRuntimeSnapshot
+		SnapshotData         runtime.TenantSnapshotData
 	}
 	payload, err := json.Marshal(wire{
 		SchemaVersion: b.SchemaVersion, TenantID: b.TenantID, TenantRef: b.TenantRef,
 		ConfigVersion: b.ConfigVersion, SecurityEpoch: b.SecurityEpoch,
 		SystemRuntimeVersion: b.SystemRuntimeVersion, PublishedAt: b.PublishedAt,
-		Snapshot: b.Snapshot,
+		Snapshot: b.Snapshot, SnapshotData: b.Snapshot.Data(),
 	})
 	if err != nil {
 		return nil, err

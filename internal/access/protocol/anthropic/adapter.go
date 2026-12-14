@@ -61,18 +61,27 @@ type Request struct {
 	} `json:"tools,omitempty"`
 	ToolChoice json.RawMessage `json:"tool_choice,omitempty"`
 }
+type usageWire struct {
+	InputTokens              int64 `json:"input_tokens"`
+	OutputTokens             int64 `json:"output_tokens"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+}
+
 type Response struct {
 	ID         string         `json:"id"`
 	Model      string         `json:"model"`
 	Content    []contentBlock `json:"content"`
 	StopReason string         `json:"stop_reason"`
-	Usage      struct {
-		InputTokens              int64 `json:"input_tokens"`
-		OutputTokens             int64 `json:"output_tokens"`
-		CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-		CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-	} `json:"usage"`
+	Usage      usageWire      `json:"usage"`
 }
+
+type streamMessage struct {
+	ID    string    `json:"id"`
+	Model string    `json:"model"`
+	Usage usageWire `json:"usage"`
+}
+
 type StreamResponse struct {
 	Type         string        `json:"type"`
 	Index        int           `json:"index"`
@@ -83,12 +92,10 @@ type StreamResponse struct {
 		PartialJSON string `json:"partial_json"`
 		StopReason  string `json:"stop_reason"`
 	} `json:"delta"`
-	Usage *struct {
-		InputTokens              int64 `json:"input_tokens"`
-		OutputTokens             int64 `json:"output_tokens"`
-		CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-		CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-	} `json:"usage,omitempty"`
+	// message_start carries the real input/cache usage in message.usage;
+	// message_delta carries output_tokens at the top level.
+	Message *streamMessage `json:"message,omitempty"`
+	Usage   *usageWire     `json:"usage,omitempty"`
 }
 
 // DecodeMessagesBytes parses a buffered Anthropic body in a single pass: one
@@ -504,20 +511,12 @@ func DecodeResponse(reader io.Reader) (*interaction.UnifiedResponse, error) {
 			calls = append(calls, interaction.ToolCall{ID: block.ID, Type: "function", Function: interaction.ToolCallFunction{Name: block.Name, Arguments: string(block.Input)}})
 		}
 	}
-	return &interaction.UnifiedResponse{ID: wire.ID, Model: wire.Model, StopReason: wire.StopReason, Choices: []interaction.Choice{{Index: 0, Message: interaction.Message{Role: "assistant", Content: text, ToolCalls: calls}}}, Usage: toUnifiedUsage(anthropicUsage{InputTokens: wire.Usage.InputTokens, OutputTokens: wire.Usage.OutputTokens, CacheCreationInputTokens: wire.Usage.CacheCreationInputTokens, CacheReadInputTokens: wire.Usage.CacheReadInputTokens})}, nil
-}
-
-// anthropicUsage mirrors the usage object on Response and StreamResponse.
-type anthropicUsage struct {
-	InputTokens              int64
-	OutputTokens             int64
-	CacheCreationInputTokens int64
-	CacheReadInputTokens     int64
+	return &interaction.UnifiedResponse{ID: wire.ID, Model: wire.Model, StopReason: wire.StopReason, Choices: []interaction.Choice{{Index: 0, Message: interaction.Message{Role: "assistant", Content: text, ToolCalls: calls}}}, Usage: toUnifiedUsage(wire.Usage)}, nil
 }
 
 // toUnifiedUsage maps provider-reported usage to the normalized fact, tagging
 // the source so accounting can distinguish it from local estimates.
-func toUnifiedUsage(usage anthropicUsage) interaction.UnifiedUsage {
+func toUnifiedUsage(usage usageWire) interaction.UnifiedUsage {
 	return interaction.UnifiedUsage{
 		InputTokens:       usage.InputTokens,
 		OutputTokens:      usage.OutputTokens,
@@ -547,8 +546,19 @@ func NormalizeStream(data []byte) (interaction.StreamEvent, error) {
 		}
 	}
 	if wire.Usage != nil {
-		usage := toUnifiedUsage(anthropicUsage{InputTokens: wire.Usage.InputTokens, OutputTokens: wire.Usage.OutputTokens, CacheCreationInputTokens: wire.Usage.CacheCreationInputTokens, CacheReadInputTokens: wire.Usage.CacheReadInputTokens})
+		usage := toUnifiedUsage(*wire.Usage)
 		event.Usage = &usage
+	} else if wire.Message != nil && wire.Message.Usage != (usageWire{}) {
+		usage := toUnifiedUsage(wire.Message.Usage)
+		event.Usage = &usage
+	}
+	if wire.Message != nil {
+		if wire.Message.ID != "" {
+			event.ID = wire.Message.ID
+		}
+		if wire.Message.Model != "" {
+			event.Model = wire.Message.Model
+		}
 	}
 	return event, nil
 }

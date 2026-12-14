@@ -2,7 +2,6 @@
 package openai
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -16,6 +15,7 @@ import (
 	protocol "github.com/F31/liteAIG/internal/access/protocol/openai"
 	"github.com/F31/liteAIG/internal/kernel/contracts"
 	"github.com/F31/liteAIG/internal/kernel/interaction"
+	"github.com/F31/liteAIG/internal/platform/httpx"
 )
 
 type SecretResolver interface {
@@ -113,11 +113,24 @@ func (c *Connector) Stream(ctx context.Context, request contracts.InvocationRequ
 	if err != nil {
 		return err
 	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if _, overridden := streamRequest.Parameters["stream_options"]; !overridden && retryableStreamOptionsRejection(response) {
+			retryBody, encodeErr := protocol.EncodeChatWithStreamUsage(&streamRequest, false)
+			if encodeErr != nil {
+				return encodeErr
+			}
+			retryResponse, retryErr := c.do(ctx, method, path, retryBody, contentType, true)
+			if retryErr != nil {
+				return retryErr
+			}
+			response = retryResponse
+		}
+	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return c.statusError(response)
 	}
-	scanner := bufio.NewScanner(response.Body)
+	scanner := httpx.NewSSEScanner(response.Body)
 	done := false
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -171,8 +184,7 @@ func (c *Connector) NormalizeError(err error) *contracts.UpstreamError {
 	if errors.As(err, &upstream) {
 		return upstream
 	}
-	retryable := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF)
-	return &contracts.UpstreamError{Code: "upstream_transport_error", Retryable: retryable, Message: "upstream request failed"}
+	return &contracts.UpstreamError{Code: "upstream_transport_error", Retryable: httpx.IsRetryableTransportError(err), Message: "upstream request failed"}
 }
 func (c *Connector) encode(request *interaction.UnifiedRequest) ([]byte, string, string, string, error) {
 	if request == nil {
@@ -319,10 +331,30 @@ func (c *Connector) do(ctx context.Context, method, path string, body []byte, co
 	response.Body = &cancelBody{ReadCloser: response.Body, cancel: cancel}
 	return response, nil
 }
+
+// retryableStreamOptionsRejection detects relays that reject the gateway's
+// automatic stream_options.include_usage field. It preserves the body for
+// normal status classification when the response is unrelated.
+func retryableStreamOptionsRejection(response *http.Response) bool {
+	if response == nil || (response.StatusCode != http.StatusBadRequest && response.StatusCode != http.StatusUnprocessableEntity) {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, 4096))
+	_ = response.Body.Close()
+	if err != nil {
+		return false
+	}
+	lower := strings.ToLower(string(body))
+	retry := strings.Contains(lower, "stream_options") || strings.Contains(lower, "include_usage")
+	if !retry {
+		response.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	return retry
+}
+
 func (c *Connector) statusError(response *http.Response) error {
-	io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-	retryable := response.StatusCode == 429 || response.StatusCode >= 500
-	return &contracts.UpstreamError{Code: "upstream_http_error", StatusCode: response.StatusCode, Retryable: retryable, Message: http.StatusText(response.StatusCode)}
+	status := httpx.ClassifyResponse(response)
+	return &contracts.UpstreamError{Code: "upstream_http_error", StatusCode: response.StatusCode, Retryable: status.Retryable, Failover: status.Failover, Unavailable: status.Unavailable, UnavailableReason: status.UnavailableReason, ProviderCode: status.ProviderCode, Message: http.StatusText(response.StatusCode)}
 }
 
 type cancelBody struct {

@@ -34,6 +34,9 @@ type Handler struct {
 	Groundedness groundedness.Checker
 	Judge        judge.Judge
 	Action       string // block|mark|retroactive
+	// Masker is the per-request reversible masking state. Input applies
+	// placeholders; output restores originals before other output checks.
+	Masker *Masker
 }
 
 // engineCache memoizes compiled engines per (tenant, snapshot version, rule
@@ -129,6 +132,18 @@ func (h Handler) Handle(ctx context.Context, request *kernel.RequestContext) (pi
 		return pipeline.Continue, err
 	}
 	if h.Output {
+		if h.Masker != nil && request.Response != nil {
+			if request.Response.ToolResult != nil {
+				request.Response.ToolResult.Content = h.Masker.Restore(request.Response.ToolResult.Content)
+			}
+			for i := range request.Response.Choices {
+				request.Response.Choices[i].Message.Content = h.Masker.Restore(request.Response.Choices[i].Message.Content)
+				for j := range request.Response.Choices[i].Message.ToolCalls {
+					call := &request.Response.Choices[i].Message.ToolCalls[j]
+					call.Function.Arguments = h.Masker.Restore(call.Function.Arguments)
+				}
+			}
+		}
 		if request.Response != nil && request.Response.ToolResult != nil {
 			result := engine.Evaluate(request.Response.ToolResult.Content)
 			request.Response.ToolResult.Content = result.Content
@@ -173,12 +188,22 @@ func (h Handler) Handle(ctx context.Context, request *kernel.RequestContext) (pi
 		if err := h.handleMatches(ctx, request, result); err != nil {
 			return pipeline.Continue, err
 		}
+		if maskM, err := h.maskText(ctx, request, request.Request.Tool.Result); err != nil {
+			return pipeline.Continue, err
+		} else {
+			request.Request.Tool.Result = maskM
+		}
 	}
 	if request.Request != nil && request.Request.File != nil && request.Request.File.Operation == "upload" && len(request.Request.File.Data) > 0 {
 		result := engine.Evaluate(string(request.Request.File.Data))
 		request.Request.File.Data = []byte(result.Content)
 		if err := h.handleMatches(ctx, request, result); err != nil {
 			return pipeline.Continue, err
+		}
+		if maskM, err := h.maskText(ctx, request, string(request.Request.File.Data)); err != nil {
+			return pipeline.Continue, err
+		} else {
+			request.Request.File.Data = []byte(maskM)
 		}
 	}
 	if request.Request == nil || request.Request.Chat == nil {
@@ -190,10 +215,16 @@ func (h Handler) Handle(ctx context.Context, request *kernel.RequestContext) (pi
 		if err := h.handleMatches(ctx, request, result); err != nil {
 			return pipeline.Continue, err
 		}
+		if maskM, err := h.maskText(ctx, request, request.Request.Chat.Messages[i].Content); err != nil {
+			return pipeline.Continue, err
+		} else {
+			request.Request.Chat.Messages[i].Content = maskM
+		}
 		// Echoed assistant tool calls (model-generated in an earlier turn)
 		// are untrusted input; arguments are scanned but never redacted in
 		// place, because splicing would break the JSON history.
-		for _, call := range request.Request.Chat.Messages[i].ToolCalls {
+		for callIndex := range request.Request.Chat.Messages[i].ToolCalls {
+			call := &request.Request.Chat.Messages[i].ToolCalls[callIndex]
 			if call.Function.Arguments == "" {
 				continue
 			}
@@ -203,9 +234,30 @@ func (h Handler) Handle(ctx context.Context, request *kernel.RequestContext) (pi
 				}
 				return pipeline.Continue, &kernelerrors.Error{Code: "GUARDRAIL_BLOCKED", Message: "tool call arguments blocked by policy", RequestID: request.RequestID}
 			}
+			if maskM, err := h.maskText(ctx, request, call.Function.Arguments); err != nil {
+				return pipeline.Continue, err
+			} else {
+				call.Function.Arguments = maskM
+			}
 		}
 	}
 	return pipeline.Continue, nil
+}
+
+// maskText replaces mask-rule matches with placeholders and records match
+// metadata without the original values.
+func (h Handler) maskText(ctx context.Context, request *kernel.RequestContext, content string) (string, error) {
+	if h.Masker == nil || content == "" {
+		return content, nil
+	}
+	masked, matches := h.Masker.Mask(content)
+	if len(matches) == 0 {
+		return masked, nil
+	}
+	if err := h.handleMatches(ctx, request, builtin.Result{Content: masked, Matches: matches}); err != nil {
+		return "", err
+	}
+	return masked, nil
 }
 func (h Handler) handleMatches(ctx context.Context, request *kernel.RequestContext, result builtin.Result) error {
 	for _, match := range result.Matches {

@@ -53,6 +53,74 @@ func TestSoftScorePrefersLowerCostAndKeepsEvidence(t *testing.T) {
 	}
 }
 
+func TestPreferredDeploymentKeepsConversationAffinity(t *testing.T) {
+	planner := &Planner{}
+	metrics := map[string]DeploymentMetrics{"cheap": {Cost: 0.10}, "fast": {Cost: 0.01}, "slow": {Cost: 0.20}}
+	base := Input{
+		Snapshot: softSnapshot(), LogicalModel: "default-chat", ProjectID: "project",
+		RequestID: "r1", RequiredCapabilities: []string{"chat"}, Metrics: metrics,
+	}
+	plan, err := planner.Plan(base)
+	if err != nil || plan.Selected() != "fast" {
+		t.Fatalf("baseline selected %q, %v (want fast)", plan.Selected(), err)
+	}
+	preferred := base
+	preferred.PreferredDeployment = "cheap"
+	plan, err = planner.Plan(preferred)
+	if err != nil || plan.Selected() != "cheap" {
+		t.Fatalf("preferred selected %q, %v (want cheap)", plan.Selected(), err)
+	}
+	if got := plan.Fallback(); !reflect.DeepEqual(got, []string{"cheap", "fast", "slow"}) {
+		t.Fatalf("preferred order = %v", got)
+	}
+	for _, evidence := range plan.Evidence() {
+		if evidence.DeploymentID == "cheap" && evidence.ScoreBreakdown["affinity"] != 1 {
+			t.Fatalf("affinity not in evidence: %+v", evidence.ScoreBreakdown)
+		}
+	}
+	// Hard constraints still win: an unhealthy preferred deployment is skipped.
+	unhealthy := preferred
+	unhealthy.Health = map[string]bool{"cheap": false}
+	plan, err = planner.Plan(unhealthy)
+	if err != nil || plan.Selected() != "fast" {
+		t.Fatalf("unhealthy preferred selected %q, %v (want fast)", plan.Selected(), err)
+	}
+}
+
+func TestUnavailableCooldownDeprioritizesDeployment(t *testing.T) {
+	planner := &Planner{}
+	metrics := map[string]DeploymentMetrics{"cheap": {Cost: 0.10}, "fast": {Cost: 0.01}, "slow": {Cost: 0.20}}
+	plan, err := planner.Plan(Input{
+		Snapshot: softSnapshot(), LogicalModel: "default-chat", ProjectID: "project",
+		RequestID: "r1", RequiredCapabilities: []string{"chat"}, Metrics: metrics,
+		Unavailable: map[string]string{"fast": "model_not_found"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Selected() != "cheap" {
+		t.Fatalf("selected %q, want cheap when fast is cooling down", plan.Selected())
+	}
+	got := plan.Fallback()
+	if !reflect.DeepEqual(got, []string{"cheap", "slow", "fast"}) {
+		t.Fatalf("order = %v, want fast last but still present", got)
+	}
+	for _, evidence := range plan.Evidence() {
+		if evidence.DeploymentID == "fast" && evidence.ScoreBreakdown["unavailable_cooldown"] != 1 {
+			t.Fatalf("cooldown not in evidence: %+v", evidence.ScoreBreakdown)
+		}
+	}
+	// If every candidate is cooling down, the plan still tries them as a last resort.
+	allDown := Input{
+		Snapshot: softSnapshot(), LogicalModel: "default-chat", ProjectID: "project",
+		RequestID: "r2", RequiredCapabilities: []string{"chat"}, Metrics: metrics,
+		Unavailable: map[string]string{"cheap": "no_channel", "fast": "no_channel", "slow": "no_channel"},
+	}
+	if plan, err := planner.Plan(allDown); err != nil || len(plan.Fallback()) != 3 {
+		t.Fatalf("all-unavailable plan = %+v, %v", plan, err)
+	}
+}
+
 func TestSoftScoreHardConstraintsExcludeFirst(t *testing.T) {
 	snapshot := runtime.NewTenantSnapshot(runtime.TenantSnapshotData{
 		TenantID: "tenant", TenantRef: "ref", Status: "active", Version: 3,

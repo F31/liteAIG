@@ -63,6 +63,11 @@ var tenantScopedTables = []rlsTable{
 // EnableRLS creates the restricted app role, the controlled platform role, and
 // per-table policies so RLS acts as a second defense layer. Idempotent for tests.
 func EnableRLS(ctx context.Context, db *sql.DB) error {
+	unlock, err := acquireRLSLock(ctx, db)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if _, err := db.ExecContext(ctx, `CREATE ROLE `+RoleApp+` NOLOGIN`); err != nil {
 		// role already exists
 	}
@@ -102,6 +107,24 @@ func EnableRLS(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	return nil
+}
+
+// acquireRLSLock serializes concurrent replicas that start against the same
+// database: parallel ALTER TABLE/CREATE POLICY statements otherwise fail with
+// "tuple concurrently updated". The lock conn is held open until unlock.
+func acquireRLSLock(ctx context.Context, db *sql.DB) (func(), error) {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("rls lock conn: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1,$2)", int64(1), int64(0x6c697465)); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("rls advisory lock: %w", err)
+	}
+	return func() {
+		_, _ = conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1,$2)", int64(1), int64(0x6c697465))
+		_ = conn.Close()
+	}, nil
 }
 
 func enableTableRLS(ctx context.Context, db *sql.DB, table rlsTable) error {

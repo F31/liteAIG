@@ -212,21 +212,26 @@ type Project struct {
 }
 
 type Provider struct {
-	ID         string `json:"id"`
-	TenantID   string `json:"tenant_id,omitempty"`
-	OwnerScope string `json:"owner_scope"`
-	Type       string `json:"type"`
-	Endpoint   string `json:"endpoint,omitempty"`
-	Status     string `json:"status"`
+	ID                    string   `json:"id"`
+	TenantID              string   `json:"tenant_id,omitempty"`
+	OwnerScope            string   `json:"owner_scope"`
+	Type                  string   `json:"type"`
+	Endpoint              string   `json:"endpoint,omitempty"`
+	Status                string   `json:"status"`
+	ParameterMode         string   `json:"parameter_mode,omitempty"` // "" (passthrough)|strict|permissive
+	SupportedParameters   []string `json:"supported_parameters,omitempty"`
+	PassthroughParameters []string `json:"passthrough_parameters,omitempty"`
 }
 
 type Credential struct {
-	ID         string `json:"id"`
-	ProviderID string `json:"provider_id"`
-	TenantID   string `json:"tenant_id,omitempty"`
-	OwnerScope string `json:"owner_scope"`
-	SecretRef  string `json:"secret_ref"`
-	Status     string `json:"status"`
+	ID                 string `json:"id"`
+	ProviderID         string `json:"provider_id"`
+	TenantID           string `json:"tenant_id,omitempty"`
+	OwnerScope         string `json:"owner_scope"`
+	SecretRef          string `json:"secret_ref"`
+	Status             string `json:"status"`
+	QuotaTokens        int64  `json:"quota_tokens,omitempty"`
+	QuotaWindowSeconds int64  `json:"quota_window_seconds,omitempty"`
 }
 
 type Deployment struct {

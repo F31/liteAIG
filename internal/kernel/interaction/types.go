@@ -514,8 +514,42 @@ func (u UnifiedRequest) HasImages() bool {
 }
 
 // TotalTokens returns normalized text/reasoning input plus output usage.
+// InputTokens is the non-cached input; cached read/write tokens are counted
+// separately so every provider's prompt accounting lands in the same shape.
 func (u UnifiedUsage) TotalTokens() int64 {
-	return u.InputTokens + u.OutputTokens
+	return u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens + u.OutputTokens
+}
+
+// Merge folds a cumulative usage event into u. Providers such as Anthropic
+// split input usage (message_start) from output usage (message_delta), and
+// some repeat totals across events, so each larger field wins.
+func (u *UnifiedUsage) Merge(next UnifiedUsage) {
+	maxInt64 := func(a, b int64) int64 {
+		if b > a {
+			return b
+		}
+		return a
+	}
+	u.InputTokens = maxInt64(u.InputTokens, next.InputTokens)
+	u.OutputTokens = maxInt64(u.OutputTokens, next.OutputTokens)
+	u.CacheReadTokens = maxInt64(u.CacheReadTokens, next.CacheReadTokens)
+	u.CacheWriteTokens = maxInt64(u.CacheWriteTokens, next.CacheWriteTokens)
+	u.CachedInputTokens = maxInt64(u.CachedInputTokens, next.CachedInputTokens)
+	u.ReasoningTokens = maxInt64(u.ReasoningTokens, next.ReasoningTokens)
+	u.AudioInputTokens = maxInt64(u.AudioInputTokens, next.AudioInputTokens)
+	u.AudioOutputTokens = maxInt64(u.AudioOutputTokens, next.AudioOutputTokens)
+	u.ImageInputUnits = maxInt64(u.ImageInputUnits, next.ImageInputUnits)
+	u.ImageOutputUnits = maxInt64(u.ImageOutputUnits, next.ImageOutputUnits)
+	u.ToolCalls = maxInt64(u.ToolCalls, next.ToolCalls)
+	if next.Source != "" {
+		u.Source = next.Source
+	}
+	if next.Estimated {
+		u.Estimated = true
+	}
+	if next.EstimationMethod != "" {
+		u.EstimationMethod = next.EstimationMethod
+	}
 }
 
 // ToolCalls reports whether the request involves function calling (declared

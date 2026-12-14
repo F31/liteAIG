@@ -18,8 +18,24 @@ import (
 	"github.com/F31/liteAIG/internal/organization"
 	"github.com/F31/liteAIG/internal/platform/storage/sqlrepo"
 	"github.com/F31/liteAIG/internal/tenancy"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 )
+
+// parseConfigUTC forces the session timezone to UTC so CURRENT_TIMESTAMP and
+// UTC-formatted comparison parameters agree regardless of the server's
+// configured default timezone.
+func parseConfigUTC(dsn string) (*pgx.ConnConfig, error) {
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if config.RuntimeParams == nil {
+		config.RuntimeParams = map[string]string{}
+	}
+	config.RuntimeParams["timezone"] = "UTC"
+	return config, nil
+}
 
 // Open creates a bounded PostgreSQL pool: at most 32 live connections, 8
 // kept idle, and a 30-minute connection lifetime so long-lived servers do not
@@ -28,10 +44,11 @@ func Open(ctx context.Context, dsn string) (*sql.DB, error) {
 	if dsn == "" {
 		return nil, fmt.Errorf("postgres DSN is required")
 	}
-	db, err := sql.Open("pgx", dsn)
+	config, err := parseConfigUTC(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}
+	db := stdlib.OpenDB(*config)
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("ping postgres: %w", err)

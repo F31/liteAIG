@@ -80,6 +80,9 @@ func ValidateWithSystemDefaults(system SystemConfig, document TenantConfig) []Di
 		if !validScope {
 			add("provider_scope_invalid", path+"/owner_scope", nil)
 		}
+		if item.ParameterMode != "" && item.ParameterMode != "strict" && item.ParameterMode != "permissive" {
+			add("provider_parameter_mode_invalid", path+"/parameter_mode", nil)
+		}
 	}
 
 	credentials := make(map[string]Credential)
@@ -97,6 +100,12 @@ func ValidateWithSystemDefaults(system SystemConfig, document TenantConfig) []Di
 		}
 		if !validSecretRef(item.SecretRef) {
 			add("secret_ref_invalid", path+"/secret_ref", nil)
+		}
+		if item.QuotaTokens < 0 {
+			add("credential_quota_invalid", path+"/quota_tokens", nil)
+		}
+		if item.QuotaWindowSeconds < 0 || item.QuotaTokens > 0 && item.QuotaWindowSeconds == 0 {
+			add("credential_quota_window_invalid", path+"/quota_window_seconds", nil)
 		}
 	}
 

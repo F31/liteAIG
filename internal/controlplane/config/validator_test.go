@@ -22,6 +22,46 @@ func TestValidateRejectsScopeSecretAndRouteFailures(t *testing.T) {
 	}
 }
 
+func TestValidateProviderParameterMode(t *testing.T) {
+	for _, mode := range []string{"", "strict", "permissive"} {
+		document := validConfig()
+		document.Providers[0].ParameterMode = mode
+		if diagnostics := Validate(document); HasErrors(diagnostics) {
+			t.Fatalf("mode %q rejected: %+v", mode, diagnostics)
+		}
+	}
+	invalid := validConfig()
+	invalid.Providers[0].ParameterMode = "drop-all"
+	if !hasCode(Validate(invalid), "provider_parameter_mode_invalid") {
+		t.Fatal("invalid provider parameter mode accepted")
+	}
+}
+
+func TestValidateCredentialQuotaWindow(t *testing.T) {
+	valid := validConfig()
+	valid.Credentials[0].QuotaTokens = 1000
+	valid.Credentials[0].QuotaWindowSeconds = 3600
+	if diagnostics := Validate(valid); HasErrors(diagnostics) {
+		t.Fatalf("valid quota rejected: %+v", diagnostics)
+	}
+	negative := validConfig()
+	negative.Credentials[0].QuotaTokens = -1
+	if !hasCode(Validate(negative), "credential_quota_invalid") {
+		t.Fatal("negative quota accepted")
+	}
+	missingWindow := validConfig()
+	missingWindow.Credentials[0].QuotaTokens = 1000
+	if !hasCode(Validate(missingWindow), "credential_quota_window_invalid") {
+		t.Fatal("quota without window accepted")
+	}
+	negativeWindow := validConfig()
+	negativeWindow.Credentials[0].QuotaTokens = 1000
+	negativeWindow.Credentials[0].QuotaWindowSeconds = -10
+	if !hasCode(Validate(negativeWindow), "credential_quota_window_invalid") {
+		t.Fatal("negative quota window accepted")
+	}
+}
+
 func TestValidateForTenantRejectsForeignDocument(t *testing.T) {
 	diagnostics := ValidateForTenant(validConfig(), "other-tenant")
 	if !hasCode(diagnostics, "tenant_scope_mismatch") {

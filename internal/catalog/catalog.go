@@ -4,6 +4,9 @@ package catalog
 
 // ResourceCatalogView is the tenant-visible resource catalog.
 type ResourceCatalogView struct {
+	Version   string                `json:"version,omitempty"`
+	Digest    string                `json:"digest,omitempty"`
+	Source    string                `json:"source,omitempty"`
 	Providers []ProviderCatalogItem `json:"providers"`
 	Models    []ModelCatalogItem    `json:"models"`
 	Regions   []RegionCatalogItem   `json:"regions"`

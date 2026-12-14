@@ -46,6 +46,46 @@ func (h *processHistogram) observe(value float64) {
 	}
 }
 
+var routingStateMetrics = struct {
+	mu       sync.Mutex
+	failures map[string]uint64
+	lastAt   atomic.Int64
+}{failures: map[string]uint64{}}
+
+func recordRoutingStateFailure(op string, err error) {
+	if err == nil {
+		return
+	}
+	routingStateMetrics.mu.Lock()
+	routingStateMetrics.failures[op]++
+	routingStateMetrics.mu.Unlock()
+	routingStateMetrics.lastAt.Store(time.Now().Unix())
+}
+
+func writeRoutingStateMetrics(write func(string, ...any)) {
+	write("# HELP liteaig_routing_state_failures_total Routing-state Redis operations that failed open.\n")
+	write("# TYPE liteaig_routing_state_failures_total counter\n")
+	routingStateMetrics.mu.Lock()
+	snapshot := make(map[string]uint64, len(routingStateMetrics.failures))
+	for op, count := range routingStateMetrics.failures {
+		snapshot[op] = count
+	}
+	routingStateMetrics.mu.Unlock()
+	ops := make([]string, 0, len(snapshot))
+	for op := range snapshot {
+		ops = append(ops, op)
+	}
+	sort.Strings(ops)
+	for _, op := range ops {
+		write("liteaig_routing_state_failures_total{op=%q} %d\n", op, snapshot[op])
+	}
+	if last := routingStateMetrics.lastAt.Load(); last > 0 {
+		write("# HELP liteaig_routing_state_last_failure_timestamp_seconds Last routing-state Redis failure (unix seconds).\n")
+		write("# TYPE liteaig_routing_state_last_failure_timestamp_seconds gauge\n")
+		write("liteaig_routing_state_last_failure_timestamp_seconds %d\n", last)
+	}
+}
+
 var processMetrics = struct {
 	sync.Mutex
 	requests map[processMetricKey]uint64
@@ -222,6 +262,7 @@ func liteMetrics(store *sqlrepo.Store) webkit.Handler {
 		writeEventOutboxMetrics(ctx, write, store)
 		writeAuditRetentionMetrics(write)
 		writeFileMappingRetentionMetrics(write)
+		writeRoutingStateMetrics(write)
 
 		c.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		c.Header().Set("Cache-Control", "no-store")

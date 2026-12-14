@@ -41,7 +41,7 @@ func NewTenantRouter(dsn string, platform *sql.DB, maxPools int) (*TenantRouter,
 	if platform == nil {
 		return nil, fmt.Errorf("tenant router requires a platform pool")
 	}
-	config, err := pgx.ParseConfig(dsn)
+	config, err := parseConfigUTC(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse postgres DSN for tenant router: %w", err)
 	}

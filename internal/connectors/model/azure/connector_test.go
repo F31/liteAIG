@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/F31/liteAIG/internal/kernel/contracts"
@@ -81,6 +82,35 @@ func TestAzureStreamBodiesDeployment(t *testing.T) {
 	}
 	if !gotPath || !gotStream {
 		t.Fatalf("path=%t stream=%t", gotPath, gotStream)
+	}
+}
+
+func TestAzureStreamRetriesWithoutStreamOptions(t *testing.T) {
+	var calls atomic.Int32
+	var secondHasOptions atomic.Bool
+	_, connector := newTestAzure(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]json.RawMessage
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		call := calls.Add(1)
+		_, hasOptions := body["stream_options"]
+		if call == 1 && hasOptions {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"stream_options is not supported"}}`))
+			return
+		}
+		if call > 1 {
+			secondHasOptions.Store(hasOptions)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"id\":\"a\",\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	})
+	err := connector.Stream(context.Background(), contracts.InvocationRequest{Request: &interaction.UnifiedRequest{Kind: interaction.RequestChat, Model: "deployment-gpt", Chat: &interaction.ChatPayload{Messages: []interaction.Message{{Role: "user", Content: "hi"}}}}}, streamSink(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 || secondHasOptions.Load() {
+		t.Fatalf("calls=%d secondHasStreamOptions=%t", calls.Load(), secondHasOptions.Load())
 	}
 }
 

@@ -482,6 +482,7 @@ func (s *Server) batchList(c *webkit.Context) error {
 }
 
 func (s *Server) invokeBatch(w http.ResponseWriter, r *http.Request, request *interaction.UnifiedRequest, bodyBytes int64) *kernel.RequestContext {
+	applySessionHeader(r, request)
 	ctx := r.Context()
 	admitted, err := s.core.Admit(ctx, AdmitInput{Token: bearerToken(r), RemoteIP: remoteIP(r), Protocol: "openai", BodyBytes: bodyBytes, Request: request})
 	if err != nil {
@@ -672,6 +673,7 @@ func writeA2ARPCError(w http.ResponseWriter, id any, status, code int, message s
 // invoke admits the request, runs the pipeline, and renders the response in the
 // caller's protocol. Streaming requests get an SSE body; otherwise a JSON body.
 func (s *Server) invoke(w http.ResponseWriter, r *http.Request, request *interaction.UnifiedRequest, protocol string, enc encoder, anthropicProtocol bool, bodyBytes int64) {
+	applySessionHeader(r, request)
 	ctx := r.Context()
 	admitted, err := s.core.Admit(ctx, AdmitInput{
 		Token:     bearerToken(r),
@@ -892,8 +894,12 @@ func (e *responsesStreamEncoder) encode(event interaction.StreamEvent) ([]sseFra
 		e.created = time.Now().Unix()
 	}
 	if event.Usage != nil {
-		usage := *event.Usage
-		e.usage = &usage
+		if e.usage == nil {
+			usage := *event.Usage
+			e.usage = &usage
+		} else {
+			e.usage.Merge(*event.Usage)
+		}
 	}
 	if !e.started {
 		e.started = true
@@ -954,8 +960,9 @@ func (e *responsesStreamEncoder) final() []sseFrame {
 	}
 	if e.usage != nil {
 		response["usage"] = map[string]any{
-			"input_tokens": e.usage.InputTokens, "output_tokens": e.usage.OutputTokens,
-			"total_tokens": e.usage.TotalTokens(),
+			"input_tokens":  e.usage.InputTokens + e.usage.CacheReadTokens + e.usage.CacheWriteTokens,
+			"output_tokens": e.usage.OutputTokens,
+			"total_tokens":  e.usage.TotalTokens(),
 		}
 	} else {
 		response["usage"] = nil
@@ -1100,6 +1107,24 @@ func (s *sseWriter) fail(err error) error {
 	s.flusher.Flush()
 	_ = status
 	return nil
+}
+
+const (
+	sessionHeader    = "X-LiteAIG-Session"
+	maxSessionHeader = 256
+)
+
+// applySessionHeader carries the caller's conversation id into routing and
+// accounting when the decoded body did not already provide one (A2A does).
+func applySessionHeader(r *http.Request, request *interaction.UnifiedRequest) {
+	if r == nil || request == nil || request.SessionID != "" {
+		return
+	}
+	session := strings.TrimSpace(r.Header.Get(sessionHeader))
+	if session == "" || len(session) > maxSessionHeader {
+		return
+	}
+	request.SessionID = session
 }
 
 func bearerToken(r *http.Request) string {

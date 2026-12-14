@@ -63,10 +63,14 @@ func (r *RedisLeaseCoordinator) Acquire(ctx context.Context, scope string, capac
 
 var renewScript = redis.NewScript(`
 -- KEYS[1] = leases key, ARGV[1] = lease_id, ARGV[2] = expires_at_ms, ARGV[3] = now_ms
-if redis.call('ZSCORE', KEYS[1], ARGV[1]) then
+local score = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if score and tonumber(score) > tonumber(ARGV[3]) then
   redis.call('ZADD', KEYS[1], 'XX', ARGV[2], ARGV[1])
   redis.call('PEXPIRE', KEYS[1], math.max(60000, tonumber(ARGV[2]) - tonumber(ARGV[3]) + 60000))
   return 1
+end
+if score then
+  redis.call('ZREM', KEYS[1], ARGV[1])
 end
 return 0
 `)
