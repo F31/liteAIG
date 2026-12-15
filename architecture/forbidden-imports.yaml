@@ -130,6 +130,35 @@ rules:
       - internal/organization
       - internal/connectors
       - internal/gateway
+  - name: dr-is-enterprise-addon
+    from: internal/app
+    deny: [internal/platform/dr]
+  - name: gateway-does-not-use-dr
+    from: internal/gateway
+    deny: [internal/platform/dr]
+  - name: controlplane-does-not-use-dr
+    from: internal/controlplane
+    deny: [internal/platform/dr]
+  - name: kernel-does-not-use-dr
+    from: internal/kernel
+    deny: [internal/platform/dr]
+  - name: dr-is-implementation-free
+    from: internal/platform/dr
+    deny:
+      - internal/app
+      - internal/gateway
+      - internal/controlplane
+      - internal/kernel
+      - internal/federation
+      - internal/guardrail
+  - name: evidence-is-observability
+    from: internal/observability/evidence
+    deny:
+      - internal/app
+      - internal/gateway
+      - internal/controlplane
+      - internal/guardrail
+      - internal/platform
   - name: accounting-spool-is-platform-storage
     from: internal/platform/storage/spool
     deny:

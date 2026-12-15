@@ -19,6 +19,7 @@ func TestCapabilityRoutesRejectLowerProfiles(t *testing.T) {
 		httptest.NewRequest(http.MethodPost, "/api/admin/federation/discover", strings.NewReader(`{"url":"https://agent.example"}`)),
 		httptest.NewRequest(http.MethodGet, "/api/admin/audit/retention", nil),
 		httptest.NewRequest(http.MethodPut, "/api/admin/audit/retention", strings.NewReader(`{"retentionDays":90}`)),
+		httptest.NewRequest(http.MethodGet, "/api/admin/evidence", nil),
 	} {
 		recorder := httptest.NewRecorder()
 		lite.ServeHTTP(recorder, request)
@@ -27,10 +28,11 @@ func TestCapabilityRoutesRejectLowerProfiles(t *testing.T) {
 		}
 	}
 
-	enterprise := New(AllOf(backend), session).WithProfile("enterprise", []string{"federation", "advanced_retention"})
+	enterprise := New(AllOf(backend), session).WithProfile("enterprise", []string{"federation", "advanced_retention", "advanced_evidence"})
 	for _, request := range []*http.Request{
 		httptest.NewRequest(http.MethodGet, "/api/admin/federation", nil),
 		httptest.NewRequest(http.MethodGet, "/api/admin/audit/retention", nil),
+		httptest.NewRequest(http.MethodGet, "/api/admin/evidence", nil),
 	} {
 		recorder := httptest.NewRecorder()
 		enterprise.ServeHTTP(recorder, request)

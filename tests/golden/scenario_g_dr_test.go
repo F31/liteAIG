@@ -16,7 +16,7 @@ import (
 func TestScenarioGRegionDRIsolationAndRunbook(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
-	regionStore, err := lkg.NewRegionStore(root, func(bundle *lkg.Bundle) error {
+	regionStore, err := dr.NewRegionStore(root, func(bundle *lkg.Bundle) error {
 		if bundle.PayloadChecksum != "verified" {
 			return errors.New("bundle verification failed")
 		}

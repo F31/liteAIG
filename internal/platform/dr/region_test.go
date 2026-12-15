@@ -1,4 +1,4 @@
-package lkg
+package dr
 
 import (
 	"context"
@@ -6,9 +6,21 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/F31/liteAIG/internal/kernel/runtime"
+	"github.com/F31/liteAIG/internal/platform/lkg"
 )
 
-func verifyTestBundle(bundle *Bundle) error {
+func testRegionBundle(version int64) lkg.Bundle {
+	return lkg.Bundle{
+		SchemaVersion: "v1", TenantID: "tenant", TenantRef: "ref",
+		ConfigVersion: version, SecurityEpoch: version,
+		PayloadChecksum: "checksum",
+		SnapshotData:    &runtime.TenantSnapshotData{TenantID: "tenant", TenantRef: "ref", Version: version},
+	}
+}
+
+func verifyTestBundle(bundle *lkg.Bundle) error {
 	if bundle.PayloadChecksum != "checksum" {
 		return errors.New("invalid test signature")
 	}
@@ -23,7 +35,7 @@ func TestRegionIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Region A saves a valid bundle; Region B has none.
-	if err := regionStore.Save(ctx, "region-a", "ref", testBundle(4)); err != nil {
+	if err := regionStore.Save(ctx, "region-a", "ref", testRegionBundle(4)); err != nil {
 		t.Fatal(err)
 	}
 	if !regionStore.Ready(ctx, "region-a", "ref") {
@@ -64,10 +76,10 @@ func TestRegionReadyWithPreviousFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := regionStore.Save(ctx, "region-a", "ref", testBundle(4)); err != nil {
+	if err := regionStore.Save(ctx, "region-a", "ref", testRegionBundle(4)); err != nil {
 		t.Fatal(err)
 	}
-	if err := regionStore.Save(ctx, "region-a", "ref", testBundle(5)); err != nil {
+	if err := regionStore.Save(ctx, "region-a", "ref", testRegionBundle(5)); err != nil {
 		t.Fatal(err)
 	}
 	// Corrupt active; previous (v4) is valid → still DR-ready via fallback.
@@ -91,10 +103,10 @@ func TestRegionReadyFallsBackFromUnverifiedActive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := regionStore.Save(ctx, "region-a", "ref", testBundle(4)); err != nil {
+	if err := regionStore.Save(ctx, "region-a", "ref", testRegionBundle(4)); err != nil {
 		t.Fatal(err)
 	}
-	invalid := testBundle(5)
+	invalid := testRegionBundle(5)
 	invalid.PayloadChecksum = "tampered"
 	if err := regionStore.Save(ctx, "region-a", "ref", invalid); err != nil {
 		t.Fatal(err)

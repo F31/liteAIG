@@ -12,11 +12,11 @@ import (
 	"github.com/F31/liteAIG/internal/finops/aggregate"
 	"github.com/F31/liteAIG/internal/finops/pricing"
 	guardraildomain "github.com/F31/liteAIG/internal/guardrail"
-	guardrailbench "github.com/F31/liteAIG/internal/guardrail/benchmark"
 	"github.com/F31/liteAIG/internal/identity/apikey"
 	"github.com/F31/liteAIG/internal/kernel/contracts"
 	"github.com/F31/liteAIG/internal/kernel/runtime"
 	"github.com/F31/liteAIG/internal/observability/alert"
+	evidence "github.com/F31/liteAIG/internal/observability/evidence"
 	"github.com/F31/liteAIG/internal/platform/egress"
 	routing "github.com/F31/liteAIG/internal/routing/model"
 	"github.com/F31/liteAIG/internal/tenancy"
@@ -132,7 +132,7 @@ type ControlBackend struct {
 	federationOverlay func(context.Context, tenancy.TenantScope, FederationView) (FederationView, error)
 	// evidenceExporter assembles the tenant evidence archive on demand; nil
 	// makes the Evidence capability fail closed (no export).
-	evidenceExporter func(context.Context, tenancy.TenantScope, time.Time, time.Time) (guardrailbench.Archive, error)
+	evidenceExporter func(context.Context, tenancy.TenantScope, time.Time, time.Time) (evidence.Archive, error)
 }
 
 type ResourceCatalogStore interface {
@@ -364,14 +364,14 @@ func (b *ControlBackend) SetPushDeliveries(fn func(context.Context, tenancy.Tena
 
 // SetEvidenceExporter wires the Evidence Export capability. The fn assembles
 // the read-only tenant archive; a nil fn makes Evidence fail closed.
-func (b *ControlBackend) SetEvidenceExporter(fn func(context.Context, tenancy.TenantScope, time.Time, time.Time) (guardrailbench.Archive, error)) {
+func (b *ControlBackend) SetEvidenceExporter(fn func(context.Context, tenancy.TenantScope, time.Time, time.Time) (evidence.Archive, error)) {
 	b.evidenceExporter = fn
 }
 
 // Evidence exports the tenant evidence archive for the requested time range.
-func (b *ControlBackend) Evidence(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) (guardrailbench.Archive, error) {
+func (b *ControlBackend) Evidence(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) (evidence.Archive, error) {
 	if b.evidenceExporter == nil {
-		return guardrailbench.Archive{}, errors.New("evidence export not wired")
+		return evidence.Archive{}, errors.New("evidence export not wired")
 	}
 	return b.evidenceExporter(ctx, scope, from, to)
 }

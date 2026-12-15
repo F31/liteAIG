@@ -30,6 +30,7 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("drdrill", flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	profile := flags.String("profile", "enterprise", "product profile; DR drill is an Enterprise add-on and only accepts enterprise")
 	region := flags.String("region", "", "region name to validate (required)")
 	tenant := flags.String("tenant", "", "tenant ref/id to validate (required; tenant ref when --lkg-root is set)")
 	budgetMode := flags.String("budget-mode", string(coordination.BudgetRegional), "budget consistency mode: regional, global_soft, or global_hard")
@@ -40,6 +41,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	archiveDir := flags.String("archive-dir", "", "optional directory to archive dated JSON reports for cron/CI")
 	archiveKeep := flags.Int("archive-keep", 30, "maximum number of archived reports to retain")
 	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *profile != "enterprise" {
+		fmt.Fprintln(stderr, "drdrill: DR drill is an Enterprise add-on; pass --profile=enterprise")
 		return 2
 	}
 	mode, err := parseBudgetMode(*budgetMode)
@@ -56,7 +61,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	env := dr.Env{Region: *region, TenantID: *tenant, BudgetMode: mode, TrafficSwitched: *trafficSwitched}
 	readiness := func(context.Context, string, string, bool) bool { return *nodeReady }
 	if *lkgRoot != "" {
-		store, err := lkg.NewRegionStore(*lkgRoot, verifyBundle)
+		store, err := dr.NewRegionStore(*lkgRoot, verifyBundle)
 		if err != nil {
 			fmt.Fprintln(stderr, "drdrill:", err)
 			return 1

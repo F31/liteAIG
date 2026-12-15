@@ -12,16 +12,17 @@ import (
 )
 
 type Service struct {
-	repository      Repository
-	keys            apikey.Repository
-	registry        *runtime.ActiveRegistry
-	ids             contracts.IDGenerator
-	clock           contracts.Clock
-	guardrailLoader GuardrailLoader
-	lkgPublisher    LKGPublisher
-	bundlePublisher BundlePublisher
-	system          SystemConfigRepository
-	events          contracts.EventSink
+	repository        Repository
+	keys              apikey.Repository
+	registry          *runtime.ActiveRegistry
+	ids               contracts.IDGenerator
+	clock             contracts.Clock
+	guardrailLoader   GuardrailLoader
+	lkgPublisher      LKGPublisher
+	bundlePublisher   BundlePublisher
+	system            SystemConfigRepository
+	events            contracts.EventSink
+	federationEnabled bool
 }
 
 // SystemConfigRepository exposes the persisted singleton SystemConfig. It is
@@ -120,7 +121,55 @@ func (s *Service) emitSystemConfigUpdate(ctx context.Context, actorID string) {
 }
 
 func NewService(repository Repository, keys apikey.Repository, registry *runtime.ActiveRegistry, ids contracts.IDGenerator, clock contracts.Clock) *Service {
-	return &Service{repository: repository, keys: keys, registry: registry, ids: ids, clock: clock}
+	return &Service{repository: repository, keys: keys, registry: registry, ids: ids, clock: clock, federationEnabled: true}
+}
+
+// SetFederationEnabled controls whether tenant configuration may carry
+// federated agents and trust relationships. Standalone services default to
+// enabled; the runnable product wires this from the active profile.
+func (s *Service) SetFederationEnabled(enabled bool) {
+	s.federationEnabled = enabled
+}
+
+// CapabilityError reports configuration fields that require a higher product
+// profile than the active one.
+type CapabilityError struct {
+	Capability  string
+	Diagnostics []Diagnostic
+}
+
+func (e *CapabilityError) Error() string {
+	return "capability " + e.Capability + " requires a higher product profile"
+}
+
+func (s *Service) capabilityDiagnostics(document TenantConfig) []Diagnostic {
+	if s.federationEnabled {
+		return nil
+	}
+	return federationCapabilityDiagnostics(document)
+}
+
+func (s *Service) validateForTenant(system SystemConfig, document TenantConfig, tenantID string) []Diagnostic {
+	diagnostics := ValidateForTenantWithSystemDefaults(system, document, tenantID)
+	return append(diagnostics, s.capabilityDiagnostics(document)...)
+}
+
+func federationCapabilityDiagnostics(document TenantConfig) []Diagnostic {
+	var out []Diagnostic
+	add := func(path string) {
+		out = append(out, Diagnostic{
+			Severity: SeverityError, Code: "capability_required", Path: path,
+			MessageKey: "config.validation.capability_required",
+			Params:     map[string]string{"capability": "federation"},
+		})
+	}
+	if len(document.FederatedAgents) > 0 {
+		add("/federated_agents")
+	}
+	if len(document.FederationRelationships) > 0 {
+		add("/federation_relationships")
+	}
+	return out
 }
 
 // GuardrailLoader returns the tenant's active fast-published guardrail policy,
@@ -177,7 +226,7 @@ func (s *Service) Publish(ctx context.Context, scope tenancy.TenantScope, draftI
 	if err != nil {
 		return nil, nil, err
 	}
-	diagnostics := ValidateForTenantWithSystemDefaults(system, draft.Config, scope.TenantID)
+	diagnostics := s.validateForTenant(system, draft.Config, scope.TenantID)
 	if HasErrors(diagnostics) {
 		return nil, diagnostics, fmt.Errorf("config validation failed")
 	}
@@ -219,7 +268,7 @@ func (s *Service) Rollback(ctx context.Context, scope tenancy.TenantScope, sourc
 	if err != nil {
 		return nil, err
 	}
-	if HasErrors(ValidateForTenantWithSystemDefaults(system, source.Config, scope.TenantID)) {
+	if HasErrors(s.validateForTenant(system, source.Config, scope.TenantID)) {
 		return nil, fmt.Errorf("config validation failed")
 	}
 	keys, err := s.keys.ListActive(ctx, scope)
@@ -260,7 +309,7 @@ func (s *Service) Reconcile(ctx context.Context, scope tenancy.TenantScope, sour
 	if err != nil {
 		return nil, err
 	}
-	if HasErrors(ValidateForTenantWithSystemDefaults(system, source.Config, scope.TenantID)) {
+	if HasErrors(s.validateForTenant(system, source.Config, scope.TenantID)) {
 		return nil, fmt.Errorf("config validation failed")
 	}
 	keys, err := s.keys.ListActive(ctx, scope)
@@ -334,7 +383,7 @@ func (s *Service) compileAndActivate(ctx context.Context, scope tenancy.TenantSc
 	if err != nil {
 		return fmt.Errorf("load system config: %w", err)
 	}
-	if HasErrors(ValidateForTenantWithSystemDefaults(system, document, scope.TenantID)) {
+	if HasErrors(s.validateForTenant(system, document, scope.TenantID)) {
 		return fmt.Errorf("config validation failed")
 	}
 	keys, err := s.keys.ListActive(ctx, scope)
@@ -402,6 +451,13 @@ func (s *Service) Drafts(ctx context.Context, scope tenancy.TenantScope) ([]Draf
 
 // UpdateDraft persists a draft revision with optimistic concurrency.
 func (s *Service) UpdateDraft(ctx context.Context, scope tenancy.TenantScope, id string, revision int64, document TenantConfig, actorID string) (*Draft, error) {
+	if diagnostics := s.capabilityDiagnostics(document); HasErrors(diagnostics) {
+		capability := ""
+		if len(diagnostics) > 0 {
+			capability = diagnostics[0].Params["capability"]
+		}
+		return nil, &CapabilityError{Capability: capability, Diagnostics: diagnostics}
+	}
 	return s.repository.UpdateDraft(ctx, scope, id, revision, document, actorID)
 }
 
@@ -456,7 +512,7 @@ func (s *Service) Rebase(ctx context.Context, scope tenancy.TenantScope, draftID
 	if err != nil {
 		return RebaseOutcome{Conflict: true, Revision: draft.Revision}, nil
 	}
-	if HasErrors(ValidateForTenantWithSystemDefaults(system, draft.Config, scope.TenantID)) {
+	if HasErrors(s.validateForTenant(system, draft.Config, scope.TenantID)) {
 		return RebaseOutcome{Conflict: true, Revision: draft.Revision}, nil
 	}
 	updated, err := s.repository.UpdateDraft(ctx, scope, draftID, draft.Revision, draft.Config, actorID)

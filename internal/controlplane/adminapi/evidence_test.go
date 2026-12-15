@@ -11,17 +11,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/F31/liteAIG/internal/guardrail/benchmark"
+	"github.com/F31/liteAIG/internal/observability/evidence"
 	"github.com/F31/liteAIG/internal/tenancy"
 )
 
-func (b *fakeBackend) Evidence(context.Context, tenancy.TenantScope, time.Time, time.Time) (benchmark.Archive, error) {
-	return benchmark.Archive{}, nil
+func (b *fakeBackend) Evidence(context.Context, tenancy.TenantScope, time.Time, time.Time) (evidence.Archive, error) {
+	return evidence.Archive{}, nil
 }
 
-type evidenceServiceFunc func(context.Context, tenancy.TenantScope, time.Time, time.Time) (benchmark.Archive, error)
+type evidenceServiceFunc func(context.Context, tenancy.TenantScope, time.Time, time.Time) (evidence.Archive, error)
 
-func (f evidenceServiceFunc) Evidence(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) (benchmark.Archive, error) {
+func (f evidenceServiceFunc) Evidence(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) (evidence.Archive, error) {
 	return f(ctx, scope, from, to)
 }
 
@@ -54,14 +54,14 @@ func TestEvidenceEndpoint(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			var svc EvidenceService = evidenceServiceFunc(func(_ context.Context, scope tenancy.TenantScope, from, to time.Time) (benchmark.Archive, error) {
+			var svc EvidenceService = evidenceServiceFunc(func(_ context.Context, scope tenancy.TenantScope, from, to time.Time) (evidence.Archive, error) {
 				calls++
 				wantFrom, _ := time.Parse(time.RFC3339, tc.from)
 				wantTo, _ := time.Parse(time.RFC3339, tc.to)
 				if scope.TenantID != "trusted" || !from.Equal(wantFrom) || !to.Equal(wantTo) {
 					t.Fatalf("scope=%+v from=%v to=%v", scope, from, to)
 				}
-				return benchmark.NewExporter(nil).Export(scope.TenantID, from, to, nil), nil
+				return evidence.NewExporter(nil).Export(scope.TenantID, from, to, nil), nil
 			})
 			if tc.unavailable {
 				svc = nil
@@ -83,7 +83,7 @@ func TestEvidenceEndpoint(t *testing.T) {
 				t.Fatalf("missing error code %s: %s", tc.code, response.Body)
 			}
 			if tc.status == 200 {
-				var archive benchmark.Archive
+				var archive evidence.Archive
 				if err := json.Unmarshal(response.Body.Bytes(), &archive); err != nil {
 					t.Fatal(err)
 				}

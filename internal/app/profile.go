@@ -33,6 +33,7 @@ const (
 	CapabilityFederation        Capability = "federation"
 	CapabilityDisasterRecovery  Capability = "disaster_recovery"
 	CapabilityAdvancedRetention Capability = "advanced_retention"
+	CapabilityAdvancedEvidence  Capability = "advanced_evidence"
 	CapabilityShadowLayer3      Capability = "shadow_layer3"
 	CapabilityCanaryFeedback    Capability = "canary_feedback"
 )
@@ -72,6 +73,7 @@ var profileCapabilities = map[Profile][]Capability{
 		CapabilityFederation,
 		CapabilityDisasterRecovery,
 		CapabilityAdvancedRetention,
+		CapabilityAdvancedEvidence,
 		CapabilityShadowLayer3,
 		CapabilityCanaryFeedback,
 	},

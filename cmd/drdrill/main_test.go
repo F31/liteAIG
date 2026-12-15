@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/F31/liteAIG/internal/kernel/runtime"
+	"github.com/F31/liteAIG/internal/platform/dr"
 	"github.com/F31/liteAIG/internal/platform/lkg"
 )
 
@@ -46,7 +47,7 @@ func TestRunLKGDrillFailsWhenRegionBundleMissing(t *testing.T) {
 
 func TestRunLKGDrillWritesReportWhenReady(t *testing.T) {
 	root := t.TempDir()
-	store, err := lkg.NewRegionStore(root, verifyBundle)
+	store, err := dr.NewRegionStore(root, verifyBundle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,5 +75,13 @@ func TestRunLKGDrillWritesReportWhenReady(t *testing.T) {
 func TestParseBudgetModeRejectsUnknown(t *testing.T) {
 	if _, err := parseBudgetMode("eventual"); err == nil {
 		t.Fatal("parseBudgetMode accepted unknown value")
+	}
+}
+
+func TestRunRequiresEnterpriseProfile(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--profile", "lite", "--region", "region-a", "--tenant", "tenant"}, &stdout, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "--profile=enterprise") {
+		t.Fatalf("exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
 }

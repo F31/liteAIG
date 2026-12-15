@@ -37,6 +37,7 @@ Standard or Enterprise.
 | OTLP / analytics observability sinks | — | yes | yes |
 | OIDC SSO | — | — | add-on |
 | Federation | — | — | add-on |
+| Evidence export archive (advanced evidence) | — | — | add-on |
 | Multi-region DR / advanced retention | — | — | add-on |
 | External Layer 3 shadow guard | — | — | add-on |
 | Canary feedback / dashboard pack | — | — | add-on / deferred |
@@ -56,8 +57,15 @@ budget, audit, and tenant scoping remain enforced in every profile.
 - Using a capability outside the active profile fails startup with an explicit
   message; it is never silently ignored.
 - Admin routes for capabilities outside the profile return
-  `403 CAPABILITY_REQUIRED`; federation admin and data-plane paths are
-  disabled below Enterprise.
+  `403 CAPABILITY_REQUIRED`; federation admin/data-plane paths and
+  evidence-export (`advanced_evidence`) are disabled below Enterprise.
+- Federation config validation rejects `federated_agents` and
+  `federation_relationships` below Enterprise at publish/reconcile time.
+- Evidence archive code lives in `internal/observability/evidence`; DR runtime
+  tooling (`internal/platform/dr`, `cmd/drdrill`) is a separate add-on command
+  and is blocked from core imports by architecture rules.
+- `drdrill` requires `--profile=enterprise` (defaulting to enterprise for the
+  add-on binary, rejecting lite/standard explicitly).
 - `--mode=gateway` and `--mode=control` require `--profile=standard` or
   `--profile=enterprise`.
 

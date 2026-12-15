@@ -9,6 +9,7 @@ import (
 const (
 	CapabilityFederation        = "federation"
 	CapabilityAdvancedRetention = "advanced_retention"
+	CapabilityAdvancedEvidence  = "advanced_evidence"
 )
 
 // ProfileView describes the active product profile for the Console.

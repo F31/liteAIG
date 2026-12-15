@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/F31/liteAIG/internal/guardrail/benchmark"
+	"github.com/F31/liteAIG/internal/observability/evidence"
 )
 
 func TestLiteEvidenceExportEndToEnd(t *testing.T) {
 	provider := newTestProviderServer(t)
-	lite, err := NewLite(context.Background(), LiteOptions{DSN: "file:" + filepath.Join(t.TempDir(), "evidence.db")})
+	lite, err := NewLite(context.Background(), LiteOptions{DSN: "file:" + filepath.Join(t.TempDir(), "evidence.db"), Profile: ProfileEnterprise})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestLiteEvidenceExportEndToEnd(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("evidence status=%d body=%s", status, body)
 	}
-	var archive benchmark.Archive
+	var archive evidence.Archive
 	if err := json.Unmarshal([]byte(body), &archive); err != nil {
 		t.Fatal(err)
 	}

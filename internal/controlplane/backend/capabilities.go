@@ -7,8 +7,8 @@ import (
 
 	"github.com/F31/liteAIG/internal/controlplane/config"
 	"github.com/F31/liteAIG/internal/finops/accounting"
-	guardrailbench "github.com/F31/liteAIG/internal/guardrail/benchmark"
 	"github.com/F31/liteAIG/internal/identity/apikey"
+	evidence "github.com/F31/liteAIG/internal/observability/evidence"
 	"github.com/F31/liteAIG/internal/tenancy"
 )
 
@@ -143,7 +143,7 @@ type (
 	// events, provider destinations, secret rotation, and federation history.
 	// Prompt/response bodies and secrets are excluded by construction.
 	EvidenceService interface {
-		Evidence(context.Context, tenancy.TenantScope, time.Time, time.Time) (guardrailbench.Archive, error)
+		Evidence(context.Context, tenancy.TenantScope, time.Time, time.Time) (evidence.Archive, error)
 	}
 
 	// SystemConfigService manages the singleton system-level configuration

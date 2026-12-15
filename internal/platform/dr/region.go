@@ -1,12 +1,13 @@
-// Package lkg persists the Data Plane's Last Known Good RuntimeBundles on local
-// disk, including a Region-scoped layout and DR readiness coupling.
-package lkg
+// Region-scoped Last Known Good storage used by the DR add-on.
+package dr
 
 import (
 	"context"
 	"errors"
 	"path/filepath"
 	"sync"
+
+	"github.com/F31/liteAIG/internal/platform/lkg"
 )
 
 // RegionStore wraps a Store per Region so one Region can boot its own LKG
@@ -14,29 +15,29 @@ import (
 type RegionStore struct {
 	mu     sync.Mutex
 	root   string
-	stores map[string]*Store
-	verify Verifier
+	stores map[string]*lkg.Store
+	verify lkg.Verifier
 }
 
 // NewRegionStore builds a region-scoped LKG store rooted at dir. Layout:
 // <dir>/regions/<region>/<tenant>/active.bundle.
-func NewRegionStore(dir string, verifier Verifier) (*RegionStore, error) {
+func NewRegionStore(dir string, verifier lkg.Verifier) (*RegionStore, error) {
 	if dir == "" {
 		return nil, errors.New("region LKG directory is required")
 	}
 	if verifier == nil {
 		return nil, errors.New("region LKG bundle verifier is required")
 	}
-	return &RegionStore{root: dir, stores: map[string]*Store{}, verify: verifier}, nil
+	return &RegionStore{root: dir, stores: map[string]*lkg.Store{}, verify: verifier}, nil
 }
 
-func (r *RegionStore) storeFor(region string) (*Store, error) {
+func (r *RegionStore) storeFor(region string) (*lkg.Store, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if store, ok := r.stores[region]; ok {
 		return store, nil
 	}
-	store, err := New(filepath.Join(r.root, "regions", region))
+	store, err := lkg.New(filepath.Join(r.root, "regions", region))
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +46,7 @@ func (r *RegionStore) storeFor(region string) (*Store, error) {
 }
 
 // Save writes a bundle into a Region's LKG.
-func (r *RegionStore) Save(ctx context.Context, region, tenantRef string, bundle Bundle) error {
+func (r *RegionStore) Save(ctx context.Context, region, tenantRef string, bundle lkg.Bundle) error {
 	store, err := r.storeFor(region)
 	if err != nil {
 		return err

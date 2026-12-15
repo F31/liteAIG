@@ -34,7 +34,6 @@ import (
 	"github.com/F31/liteAIG/internal/gateway/playground"
 	gatewayserver "github.com/F31/liteAIG/internal/gateway/server"
 	"github.com/F31/liteAIG/internal/guardrail"
-	"github.com/F31/liteAIG/internal/guardrail/benchmark"
 	"github.com/F31/liteAIG/internal/identity"
 	"github.com/F31/liteAIG/internal/identity/apikey"
 	identityoidc "github.com/F31/liteAIG/internal/identity/oidc"
@@ -44,6 +43,7 @@ import (
 	"github.com/F31/liteAIG/internal/observability"
 	"github.com/F31/liteAIG/internal/observability/alert"
 	"github.com/F31/liteAIG/internal/observability/audit"
+	"github.com/F31/liteAIG/internal/observability/evidence"
 	"github.com/F31/liteAIG/internal/platform/bundle"
 	"github.com/F31/liteAIG/internal/platform/catalogfeed"
 	"github.com/F31/liteAIG/internal/platform/egress"
@@ -520,7 +520,7 @@ type liteRuntime struct {
 // bootstrapLiteRuntime activates the process-global runtime, restores the
 // published tenant snapshots (with the Last Known Good fallback) and builds
 // the control-plane services that publish into the registry.
-func bootstrapLiteRuntime(ctx context.Context, f *liteFoundation, dsn string, signer *bundle.Signer, notifiers []alert.Notifier) (*liteRuntime, error) {
+func bootstrapLiteRuntime(ctx context.Context, f *liteFoundation, dsn string, signer *bundle.Signer, notifiers []alert.Notifier, federationEnabled bool) (*liteRuntime, error) {
 	registry := &runtime.ActiveRegistry{}
 	// Activate the process-global runtime so bearer-token authentication can
 	// resolve the seeded key pepper for the Lite profile.
@@ -533,6 +533,7 @@ func bootstrapLiteRuntime(ctx context.Context, f *liteFoundation, dsn string, si
 		return nil, err
 	}
 	configService := config.NewService(f.store.Config, f.store.APIKeys, registry, f.ids, f.clock)
+	configService.SetFederationEnabled(federationEnabled)
 	configService.SetSystemRepository(f.store.SystemConfig)
 	// Fast-published guardrail policies live in their own store; re-apply the
 	// active one onto each compiled snapshot at startup so a restart does not
@@ -807,7 +808,7 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	liteRuntime, err := bootstrapLiteRuntime(ctx, foundation, options.DSN, options.BundleSigner, notifiers)
+	liteRuntime, err := bootstrapLiteRuntime(ctx, foundation, options.DSN, options.BundleSigner, notifiers, options.Profile.Allows(CapabilityFederation))
 	if err != nil {
 		_ = db.Close()
 		return nil, err
@@ -1312,13 +1313,15 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	// on demand from durable tables. The exporter itself never selects prompt/
 	// response bodies or secrets, so the archive is sensitive-free by
 	// construction; the route is additionally gated by evidence.export.
-	controlBackend.SetEvidenceExporter(func(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) (benchmark.Archive, error) {
-		records, err := foundation.store.Evidence.Collect(ctx, scope, from, to)
-		if err != nil {
-			return benchmark.Archive{}, err
-		}
-		return benchmark.NewExporter(foundation.clock.Now).Export(scope.TenantID, from, to, records), nil
-	})
+	if options.Profile.Allows(CapabilityAdvancedEvidence) {
+		controlBackend.SetEvidenceExporter(func(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) (evidence.Archive, error) {
+			records, err := foundation.store.Evidence.Collect(ctx, scope, from, to)
+			if err != nil {
+				return evidence.Archive{}, err
+			}
+			return evidence.NewExporter(foundation.clock.Now).Export(scope.TenantID, from, to, records), nil
+		})
+	}
 	// Guardrail fast publishes persist to the policy store, record a config
 	// audit event, and (in FastPublishGuardrail) activate on the data plane.
 	controlBackend.SetGuardrailRegistry(guardrail.NewPolicyRegistryWithStore(&guardrailAuditRecorder{repo: configRepo, ids: foundation.ids, clock: foundation.clock}, foundation.store.GuardrailPolicy))

@@ -85,10 +85,10 @@ SQLite sidecar differently than the database; archive them together.
 
 ## 4. Verification Checklist
 
-Automated read-only drill (safe for cron/CI):
+Automated read-only drill (Enterprise add-on; safe for cron/CI):
 
 ```bash
-go run ./cmd/drdrill --region region-a --tenant tenant-ref \
+go run ./cmd/drdrill --profile enterprise --region region-a --tenant tenant-ref \
   --budget-mode global_soft --lkg-root /var/lib/liteaig/lkg --out /tmp/liteaig-dr.json
 ```
 
@@ -96,7 +96,7 @@ For long-running cron archives, keep dated JSON reports in a directory with a
 retention window (default keeps the newest 30):
 
 ```bash
-go run ./cmd/drdrill --region region-a --tenant tenant-ref \
+go run ./cmd/drdrill --profile enterprise --region region-a --tenant tenant-ref \
   --lkg-root /var/lib/liteaig/lkg \
   --archive-dir /var/lib/liteaig/dr-reports --archive-keep 30
 ```

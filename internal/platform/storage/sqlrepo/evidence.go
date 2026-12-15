@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/F31/liteAIG/internal/guardrail/benchmark"
+	"github.com/F31/liteAIG/internal/observability/evidence"
 	"github.com/F31/liteAIG/internal/tenancy"
 )
 
@@ -23,12 +23,12 @@ func NewEvidenceRepository(db DBTX) *EvidenceRepository { return &EvidenceReposi
 // destinations, secret rotation, and federation history within [from, to).
 // A zero from or to bound is treated as unbounded on that side. Provider
 // destinations have no timestamp and are always returned as current inventory.
-func (r *EvidenceRepository) Collect(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]benchmark.EvidenceRecord, error) {
+func (r *EvidenceRepository) Collect(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]evidence.EvidenceRecord, error) {
 	if err := scope.Validate(); err != nil {
 		return nil, err
 	}
-	var records []benchmark.EvidenceRecord
-	collectors := []func(context.Context, tenancy.TenantScope, time.Time, time.Time) ([]benchmark.EvidenceRecord, error){
+	var records []evidence.EvidenceRecord
+	collectors := []func(context.Context, tenancy.TenantScope, time.Time, time.Time) ([]evidence.EvidenceRecord, error){
 		r.configVersions,
 		r.guardrailPolicies,
 		r.rbacAssignments,
@@ -48,8 +48,8 @@ func (r *EvidenceRepository) Collect(ctx context.Context, scope tenancy.TenantSc
 	return records, nil
 }
 
-func record(kind, tenantID, resourceID string, version, epoch int64, at time.Time, detail map[string]any) benchmark.EvidenceRecord {
-	return benchmark.EvidenceRecord{
+func record(kind, tenantID, resourceID string, version, epoch int64, at time.Time, detail map[string]any) evidence.EvidenceRecord {
+	return evidence.EvidenceRecord{
 		Kind:          kind,
 		TenantID:      tenantID,
 		ResourceID:    resourceID,
@@ -106,7 +106,7 @@ func timeRange(column string, from, to time.Time) (string, []any) {
 	return predicate, args
 }
 
-func (r *EvidenceRepository) configVersions(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]benchmark.EvidenceRecord, error) {
+func (r *EvidenceRepository) configVersions(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]evidence.EvidenceRecord, error) {
 	predicate, args := timeRange("published_at", from, to)
 	rows, err := r.db.QueryContext(ctx, `
 SELECT id, tenant_id, version, source_draft_id, COALESCE(published_by,''), published_at
@@ -116,7 +116,7 @@ ORDER BY version`, append([]any{scope.TenantID}, args...)...)
 		return nil, err
 	}
 	defer rows.Close()
-	var records []benchmark.EvidenceRecord
+	var records []evidence.EvidenceRecord
 	for rows.Next() {
 		var id, tenantID, publishedBy string
 		var version int64
@@ -133,7 +133,7 @@ ORDER BY version`, append([]any{scope.TenantID}, args...)...)
 	return records, rows.Err()
 }
 
-func (r *EvidenceRepository) guardrailPolicies(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]benchmark.EvidenceRecord, error) {
+func (r *EvidenceRepository) guardrailPolicies(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]evidence.EvidenceRecord, error) {
 	predicate, args := timeRange("published_at", from, to)
 	rows, err := r.db.QueryContext(ctx, `
 SELECT policy_id, tenant_id, version, security_epoch, change_type, actor, published_at
@@ -143,7 +143,7 @@ ORDER BY version`, append([]any{scope.TenantID}, args...)...)
 		return nil, err
 	}
 	defer rows.Close()
-	var records []benchmark.EvidenceRecord
+	var records []evidence.EvidenceRecord
 	for rows.Next() {
 		var policyID, tenantID, changeType, actor string
 		var version, epoch int64
@@ -159,7 +159,7 @@ ORDER BY version`, append([]any{scope.TenantID}, args...)...)
 	return records, rows.Err()
 }
 
-func (r *EvidenceRepository) rbacAssignments(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]benchmark.EvidenceRecord, error) {
+func (r *EvidenceRepository) rbacAssignments(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]evidence.EvidenceRecord, error) {
 	predicate, args := timeRange("u.created_at", from, to)
 	// Match LocalCredentialStore: local accounts belong to the first active
 	// tenant. Organization tenant_memberships do not carry RBAC roles.
@@ -172,7 +172,7 @@ ORDER BY u.created_at`, append([]any{scope.TenantID}, args...)...)
 		return nil, err
 	}
 	defer rows.Close()
-	var records []benchmark.EvidenceRecord
+	var records []evidence.EvidenceRecord
 	for rows.Next() {
 		var id, username, role, status, email string
 		var createdAt databaseTime
@@ -189,7 +189,7 @@ ORDER BY u.created_at`, append([]any{scope.TenantID}, args...)...)
 	return records, rows.Err()
 }
 
-func (r *EvidenceRepository) auditEvents(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]benchmark.EvidenceRecord, error) {
+func (r *EvidenceRepository) auditEvents(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]evidence.EvidenceRecord, error) {
 	predicate, args := timeRange("a.occurred_at", from, to)
 	rows, err := r.db.QueryContext(ctx, `
 SELECT a.id, a.tenant_id, a.scope, a.action, a.resource_type, COALESCE(a.resource_id,''), a.result, COALESCE(lu.username, a.actor_id), a.occurred_at
@@ -200,7 +200,7 @@ ORDER BY a.occurred_at`, append([]any{scope.TenantID}, args...)...)
 		return nil, err
 	}
 	defer rows.Close()
-	var records []benchmark.EvidenceRecord
+	var records []evidence.EvidenceRecord
 	for rows.Next() {
 		var id, tenantID, action, resourceType, resourceID, result, actor string
 		var scopeText string
@@ -220,7 +220,7 @@ ORDER BY a.occurred_at`, append([]any{scope.TenantID}, args...)...)
 	return records, rows.Err()
 }
 
-func (r *EvidenceRepository) securityEvents(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]benchmark.EvidenceRecord, error) {
+func (r *EvidenceRepository) securityEvents(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]evidence.EvidenceRecord, error) {
 	predicate, args := timeRange("s.occurred_at", from, to)
 	rows, err := r.db.QueryContext(ctx, `
 SELECT s.id, s.tenant_id, s.policy_id, s.rule_id, s.action, s.content_hash, s.snapshot_version, COALESCE(s.request_id,''), s.occurred_at
@@ -231,7 +231,7 @@ ORDER BY s.occurred_at`, append([]any{scope.TenantID}, args...)...)
 		return nil, err
 	}
 	defer rows.Close()
-	var records []benchmark.EvidenceRecord
+	var records []evidence.EvidenceRecord
 	for rows.Next() {
 		var id, tenantID, policyID, ruleID, action, contentHash, requestID string
 		var version int64
@@ -250,7 +250,7 @@ ORDER BY s.occurred_at`, append([]any{scope.TenantID}, args...)...)
 	return records, rows.Err()
 }
 
-func (r *EvidenceRepository) providerDestinations(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]benchmark.EvidenceRecord, error) {
+func (r *EvidenceRepository) providerDestinations(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]evidence.EvidenceRecord, error) {
 	rows, err := r.db.QueryContext(ctx, `
 SELECT d.id, d.tenant_id, p.name, p.type, COALESCE(d.upstream_model,''), COALESCE(d.region,''), d.data_region, COALESCE(p.status,'')
 FROM model_deployments d JOIN providers p ON d.provider_id = p.id
@@ -261,7 +261,7 @@ ORDER BY d.id`, scope.TenantID)
 		return nil, err
 	}
 	defer rows.Close()
-	var records []benchmark.EvidenceRecord
+	var records []evidence.EvidenceRecord
 	for rows.Next() {
 		var id, tenantID, name, providerType, upstream, region, dataRegion, status string
 		if err := rows.Scan(&id, &tenantID, &name, &providerType, &upstream, &region, &dataRegion, &status); err != nil {
@@ -279,7 +279,7 @@ ORDER BY d.id`, scope.TenantID)
 	return records, rows.Err()
 }
 
-func (r *EvidenceRepository) secretRotation(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]benchmark.EvidenceRecord, error) {
+func (r *EvidenceRepository) secretRotation(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]evidence.EvidenceRecord, error) {
 	predicate, args := timeRange("COALESCE(rotated_at, created_at)", from, to)
 	rows, err := r.db.QueryContext(ctx, `
 SELECT secret_ref, tenant_id, status, created_at, rotated_at
@@ -289,7 +289,7 @@ ORDER BY COALESCE(rotated_at, created_at)`, append([]any{scope.TenantID}, args..
 		return nil, err
 	}
 	defer rows.Close()
-	var records []benchmark.EvidenceRecord
+	var records []evidence.EvidenceRecord
 	for rows.Next() {
 		var ref, tenantID, status string
 		var createdAt databaseTime
@@ -312,7 +312,7 @@ ORDER BY COALESCE(rotated_at, created_at)`, append([]any{scope.TenantID}, args..
 	return records, rows.Err()
 }
 
-func (r *EvidenceRepository) federationHistory(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]benchmark.EvidenceRecord, error) {
+func (r *EvidenceRepository) federationHistory(ctx context.Context, scope tenancy.TenantScope, from, to time.Time) ([]evidence.EvidenceRecord, error) {
 	predicate, args := timeRange("updated_at", from, to)
 	rows, err := r.db.QueryContext(ctx, `
 SELECT id, tenant_id, external_agent_id, name, status, created_at, updated_at
@@ -322,7 +322,7 @@ ORDER BY updated_at`, append([]any{scope.TenantID}, args...)...)
 		return nil, err
 	}
 	defer rows.Close()
-	var records []benchmark.EvidenceRecord
+	var records []evidence.EvidenceRecord
 	for rows.Next() {
 		var id, tenantID, externalID, name, status string
 		var createdAt, updatedAt databaseTime

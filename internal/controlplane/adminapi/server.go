@@ -511,7 +511,7 @@ func (s *Server) registerRoutes() {
 	read.Handle("GET /audit/retention", s.auditRetention, s.requireCapability(CapabilityAdvancedRetention))
 	admin.Handle("PUT /audit/retention", s.setAuditRetention, s.requireCapability(CapabilityAdvancedRetention))
 	e.Group("/api/admin", s.requireAuth, s.requireTenantScope, s.rateLimitAdmin, s.requirePermission(rbac.PermEvidenceExport)).
-		Handle("GET /evidence", s.evidence)
+		Handle("GET /evidence", s.evidence, s.requireCapability(CapabilityAdvancedEvidence))
 	read.Handle("GET /me", s.me)
 	read.Handle("GET /profile", s.profile)
 	read.Handle("GET /health", s.health)

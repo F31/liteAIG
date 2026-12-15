@@ -1,9 +1,10 @@
 package adminapi
 
 import (
-	"github.com/F31/liteAIG/internal/controlplane/backend"
+	"errors"
 	"net/http"
 
+	"github.com/F31/liteAIG/internal/controlplane/backend"
 	"github.com/F31/liteAIG/internal/controlplane/config"
 	"github.com/F31/liteAIG/internal/platform/webkit"
 )
@@ -36,6 +37,10 @@ func (s *Server) updateDraft(c *webkit.Context) error {
 		return invalidRequest()
 	}
 	value, err := s.configSvc.UpdateDraft(c.Request().Context(), scopeOf(c), c.Param("id"), input.Revision, input.Config, sessionFrom(c).AdminID)
+	var capabilityErr *config.CapabilityError
+	if errors.As(err, &capabilityErr) {
+		return webkit.NewAPIError(http.StatusUnprocessableEntity, "CONFIG_INVALID", map[string]any{"diagnostics": capabilityErr.Diagnostics})
+	}
 	return jsonResult(c, value, err)
 }
 

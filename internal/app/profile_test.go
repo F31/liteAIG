@@ -92,8 +92,45 @@ func TestLiteAdminProfileEndpoint(t *testing.T) {
 	if profile.Profile != string(ProfileLite) || len(profile.Capabilities) == 0 {
 		t.Fatalf("profile response = %+v", profile)
 	}
-	status, body = doJSON(t, admin.URL+"/api/admin/federation", http.MethodGet, nil, cookies, "")
-	if status != http.StatusForbidden || !strings.Contains(body, "CAPABILITY_REQUIRED") {
-		t.Fatalf("lite federation status=%d body=%s, want 403 CAPABILITY_REQUIRED", status, body)
+	for _, path := range []string{"/api/admin/federation", "/api/admin/evidence"} {
+		status, body = doJSON(t, admin.URL+path, http.MethodGet, nil, cookies, "")
+		if status != http.StatusForbidden || !strings.Contains(body, "CAPABILITY_REQUIRED") {
+			t.Fatalf("lite %s status=%d body=%s, want 403 CAPABILITY_REQUIRED", path, status, body)
+		}
+	}
+}
+
+func TestLiteProfileRejectsFederationConfigPublish(t *testing.T) {
+	_, server, _, cookies, csrf := setupLite(t)
+	status, body := doJSON(t, server.URL+"/api/admin/config/drafts", http.MethodPost, nil, cookies, csrf)
+	if status != http.StatusOK {
+		t.Fatalf("create draft status=%d body=%s", status, body)
+	}
+	var draft struct {
+		ID       string          `json:"ID"`
+		Revision int64           `json:"Revision"`
+		Config   json.RawMessage `json:"Config"`
+	}
+	if err := json.Unmarshal([]byte(body), &draft); err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(draft.Config, &document); err != nil {
+		t.Fatal(err)
+	}
+	tenantID := document["tenant"].(map[string]any)["id"].(string)
+	document["federated_agents"] = []map[string]any{{
+		"id": "ext", "tenant_id": tenantID, "name": "Ext",
+		"external_subject": "ext-subject", "trust_boundary": "external_federated", "status": "active",
+	}}
+	updated, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, body = doJSON(t, server.URL+"/api/admin/config/drafts/"+draft.ID, http.MethodPut, map[string]any{
+		"revision": draft.Revision, "config": json.RawMessage(updated),
+	}, cookies, csrf)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(body, "capability_required") || !strings.Contains(body, "federation") {
+		t.Fatalf("update draft status=%d body=%s, want 422 federation capability diagnostic", status, body)
 	}
 }
