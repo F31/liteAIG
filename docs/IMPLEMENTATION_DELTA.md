@@ -106,8 +106,8 @@ real single tenant resolved at sign-in. Verified by
   `liteaig_request_tokens_total{kind=input|output}`,
   `liteaig_request_latency_ms_total`, `liteaig_model_requests_total`,
   `liteaig_model_latency_ms_total`). No prompts, keys, or per-request detail.
-- Gateway rate limit is configurable: `--gateway-rpm` (default 600) and
-  `--gateway-burst` (default: equal to rpm), per tenant+project.
+- Gateway rate limit is configurable with `--gateway-rpm` (default 600),
+  per tenant+project; burst equals the configured RPM.
 - `GET /api/admin/health` now performs **real** upstream probes (model catalog
   with the deployed credential, egress policy applies, ~20s cache) and reports
   a `reason` for unhealthy providers: `no_credential`,

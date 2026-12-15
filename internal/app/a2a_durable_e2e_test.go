@@ -28,7 +28,7 @@ func TestA2ADurableTaskAndIdempotentReplay(t *testing.T) {
 
 	dsn := "file:" + filepath.Join(t.TempDir(), "a2a-durable.db")
 	boot := func() *Lite {
-		lite, err := NewLite(context.Background(), LiteOptions{DSN: dsn})
+		lite, err := NewLite(context.Background(), LiteOptions{DSN: dsn, Profile: ProfileEnterprise})
 		if err != nil {
 			t.Fatal(err)
 		}

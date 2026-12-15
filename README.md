@@ -486,12 +486,10 @@ comments and [Deployment](docs/DEPLOYMENT.md) for production details.
 | `--db` | SQLite DSN (Lite) or PostgreSQL DSN (Standard) |
 | `--mode=all\|gateway\|control` | Single process or split planes |
 | `--coordinator` | Redis URL for Standard-tier ledger/leases |
-| `--postgres-rls` | Enable PostgreSQL RLS and tenant-scoped pools (default true) |
-| `--postgres-tenant-pools` | Max lazy tenant pools (default 16, 2 connections each) |
 | `--gateway-rpm`, `--gateway-tpm` | Request/token limits |
 | `--gateway-max-body-bytes` | Raise for audio/vision/files |
 | `--stream-total-timeout` | `0` = no overall stream deadline |
-| `--stream-idle-timeout`, `--first-token-timeout`, `--provider-timeout` | AI traffic tuning |
+| `--stream-idle-timeout`, `--first-token-timeout` | AI traffic tuning |
 | `--external-guardrail-url` | Layer 3 external content-safety service |
 | `LITEAIG_MASTER_KEY` | Master key for secret encryption (required for PostgreSQL) |
 | `--otlp-*` | OTLP traces/metrics/logs export |
@@ -504,13 +502,12 @@ comments and [Deployment](docs/DEPLOYMENT.md) for production details.
   draining, runtime loaded) are served on `--ready-addr`.
 - **Metrics:** `/metrics` is served by the Admin origin; OTLP and ClickHouse
   sinks are optional and never required for data-plane readiness.
-- **RLS:** PostgreSQL RLS is enabled by default. Tenant-scoped data-plane and
-  Admin requests use `liteaig_app` pools with `app.tenant_id`; control-plane and
-  background jobs use the trusted platform pool. `--postgres-rls=false` is a
-  controlled rollback.
+- **RLS:** PostgreSQL RLS is always enabled. Tenant-scoped data-plane and Admin
+  requests use `liteaig_app` pools with `app.tenant_id`; control-plane and
+  background jobs use the trusted platform pool.
 - **Connection budget:** the platform pool is capped at 32 connections; each
-  lazy tenant pool uses at most 2, and `--postgres-tenant-pools` (default 16)
-  bounds the number of tenant pools. Size this against `max_connections`.
+  lazy tenant pool uses at most 2, and tenant pools are capped at 16 by
+  default. Size this against `max_connections`.
 - **Drain:** SIGTERM flips readiness, stops new traffic, allows normal requests
   and long streams to finish within the drain window, then finalizes accounting
   and exits.

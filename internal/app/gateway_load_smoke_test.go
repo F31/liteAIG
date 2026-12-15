@@ -19,7 +19,7 @@ func TestGatewayLoadSmoke(t *testing.T) {
 	lite, err := NewLite(context.Background(), LiteOptions{
 		DSN: testMemoryDSN(t, "gateway-load-smoke"),
 		// This is a throughput smoke, not a rate-limit test.
-		GatewayRPM: 1_000_000, GatewayBurst: 1_000_000,
+		Gateway: GatewayOptions{RequestsPerMinute: 1_000_000},
 	})
 	if err != nil {
 		t.Fatal(err)

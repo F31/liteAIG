@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -18,7 +19,7 @@ func TestParseProfile(t *testing.T) {
 	if _, err := ParseProfile("startup"); err == nil {
 		t.Fatal("ParseProfile accepted an unknown profile")
 	}
-	if !ProfileEnterprise.Allows(CapabilitySSO) || ProfileStandard.Allows(CapabilitySSO) || ProfileLite.Allows(CapabilityPostgresRLS) {
+	if !ProfileEnterprise.Allows(CapabilitySSO) || ProfileStandard.Allows(CapabilitySSO) || ProfileLite.Allows(CapabilityPostgresRLS) || ProfileStandard.Allows(CapabilityAdvancedRetention) {
 		t.Fatal("profile capabilities do not follow the lite < standard < enterprise envelope")
 	}
 }
@@ -90,5 +91,9 @@ func TestLiteAdminProfileEndpoint(t *testing.T) {
 	}
 	if profile.Profile != string(ProfileLite) || len(profile.Capabilities) == 0 {
 		t.Fatalf("profile response = %+v", profile)
+	}
+	status, body = doJSON(t, admin.URL+"/api/admin/federation", http.MethodGet, nil, cookies, "")
+	if status != http.StatusForbidden || !strings.Contains(body, "CAPABILITY_REQUIRED") {
+		t.Fatalf("lite federation status=%d body=%s, want 403 CAPABILITY_REQUIRED", status, body)
 	}
 }

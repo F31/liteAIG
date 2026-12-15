@@ -1,0 +1,26 @@
+# Example Lite-tier single-process deployment with SQLite persistence.
+# Create `liteaig-lite` with the `liteaig_master_key` secret value.
+profile: lite
+existingSecret:
+  name: liteaig-lite
+  envFrom: false
+
+workloads:
+  gateway:
+    enabled: true
+    mode: all
+    replicas: 1
+    database:
+      enabled: true
+      dir: /data
+    pdb:
+      minAvailable: 0
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+    autoscaling:
+      enabled: false
+      minReplicas: 1
+      maxReplicas: 1
+  control:
+    enabled: false

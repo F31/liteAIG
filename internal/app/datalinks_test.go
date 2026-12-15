@@ -18,8 +18,13 @@ import (
 // (cookie + CSRF token) client pair.
 func setupLite(t *testing.T) (*Lite, *httptest.Server, map[string]string, string, string) {
 	t.Helper()
+	return setupLiteProfile(t, ProfileLite)
+}
+
+func setupLiteProfile(t *testing.T, profile Profile) (*Lite, *httptest.Server, map[string]string, string, string) {
+	t.Helper()
 	provider := newTestProviderServer(t)
-	lite, err := NewLite(context.Background(), LiteOptions{DSN: testMemoryDSN(t, "lite-data-links")})
+	lite, err := NewLite(context.Background(), LiteOptions{DSN: testMemoryDSN(t, "lite-data-links"), Profile: profile})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +101,7 @@ func TestPlaygroundRunsProductionPipeline(t *testing.T) {
 }
 
 func TestGovernanceSurfacesReturnRealData(t *testing.T) {
-	_, server, setup, cookies, _ := setupLite(t)
+	_, server, setup, cookies, _ := setupLiteProfile(t, ProfileEnterprise)
 
 	// Approvals: empty inbox renders as a real (empty) list, not errNotWired.
 	status, body := doJSON(t, server.URL+"/api/admin/approvals", "GET", nil, cookies, "")

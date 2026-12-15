@@ -55,6 +55,9 @@ budget, audit, and tenant scoping remain enforced in every profile.
   shadow guard; other Enterprise capabilities are add-on surfaces.
 - Using a capability outside the active profile fails startup with an explicit
   message; it is never silently ignored.
+- Admin routes for capabilities outside the profile return
+  `403 CAPABILITY_REQUIRED`; federation admin and data-plane paths are
+  disabled below Enterprise.
 - `--mode=gateway` and `--mode=control` require `--profile=standard` or
   `--profile=enterprise`.
 
@@ -65,10 +68,13 @@ or configuration pack. Prefer the same binary plus profile gates; only split a
 component into a separate chart/process when it has an independent lifecycle or
 external dependency.
 
-- Lite: one binary or `docker run` with SQLite.
-- Standard: Helm values with PostgreSQL/Redis and split-plane secrets.
+- Lite: one binary or `docker run` with SQLite
+  (`deploy/helm/liteaig/examples/lite-values.yaml`).
+- Standard: Helm values with PostgreSQL/Redis and split-plane secrets
+  (`examples/split-plane-values.yaml`).
 - Enterprise: the same chart with `profile: enterprise` plus add-on values
-  (SSO, federation, DR, compliance export).
+  (`examples/enterprise-values.yaml`) for SSO, federation, DR, and compliance
+  export.
 
 ## Admission and complexity budget
 

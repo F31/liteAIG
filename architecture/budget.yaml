@@ -1,7 +1,7 @@
 # Complexity budgets keep the product surface bounded. Raise one only with a
 # deliberate product decision and an ADR/owner note in the PR.
-lite_options_fields: 70
-cli_flags: 90
+lite_options_fields: 47
+cli_flags: 67
 internal_top_level_modules: 26
 migrations: 55
 direct_go_dependencies: 18

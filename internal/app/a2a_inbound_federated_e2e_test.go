@@ -34,7 +34,7 @@ func TestA2AInboundFederatedPrincipal(t *testing.T) {
 	}))
 	t.Cleanup(relay.Close)
 
-	lite, err := NewLite(context.Background(), LiteOptions{DSN: testMemoryDSN(t, "a2a-inbound-fed")})
+	lite, err := NewLite(context.Background(), LiteOptions{DSN: testMemoryDSN(t, "a2a-inbound-fed"), Profile: ProfileEnterprise})
 	if err != nil {
 		t.Fatal(err)
 	}

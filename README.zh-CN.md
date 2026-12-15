@@ -447,12 +447,10 @@ helm install liteaig ./deploy/helm/liteaig \
 | `--db` | SQLite DSN（Lite）或 PostgreSQL DSN（Standard） |
 | `--mode=all\|gateway\|control` | 单进程或分离平面 |
 | `--coordinator` | Standard 档 Redis 账本/租约地址 |
-| `--postgres-rls` | 启用 PostgreSQL RLS 与租户连接池（默认 true） |
-| `--postgres-tenant-pools` | 懒加载租户池上限（默认 16，每池 2 连接） |
 | `--gateway-rpm`、`--gateway-tpm` | RPM/TPM 限制 |
 | `--gateway-max-body-bytes` | 音频/视觉/文件场景调大 |
 | `--stream-total-timeout` | `0` 表示流式不设总时长 |
-| `--stream-idle-timeout`、`--first-token-timeout`、`--provider-timeout` | AI 流量超时调优 |
+| `--stream-idle-timeout`、`--first-token-timeout` | AI 流量超时调优 |
 | `--external-guardrail-url` | Layer 3 外部内容安全服务 |
 | `LITEAIG_MASTER_KEY` | Secret 加密主密钥（PostgreSQL 必填） |
 | `--otlp-*` | OTLP Traces/Metrics/Logs 导出 |
@@ -465,11 +463,10 @@ helm install liteaig ./deploy/helm/liteaig \
   未 Drain、Runtime 已加载）。
 - **指标**：Admin Origin 提供 `/metrics`；OTLP 与 ClickHouse Sink 可选，绝不作为
   数据面 Ready 的强依赖。
-- **RLS**：PostgreSQL 默认启用 RLS。租户数据面与 Admin 请求使用 `liteaig_app`
+- **RLS**：PostgreSQL 始终启用 RLS。租户数据面与 Admin 请求使用 `liteaig_app`
   连接池并设置 `app.tenant_id`；控制面/后台任务使用可信平台连接。
-  `--postgres-rls=false` 仅用于受控回滚。
-- **连接预算**：平台池最多 32 条连接；每个租户池最多 2 条；
-  `--postgres-tenant-pools`（默认 16）限制租户池数量。请按 `max_connections` 规划。
+- **连接预算**：平台池最多 32 条连接；每个租户池最多 2 条；租户池默认上限 16。
+  请按 `max_connections` 规划。
 - **Drain**：SIGTERM 后 readiness 先失败，停止新流量，等待普通请求与长流在
   Drain 窗口内完成，最后 finalize accounting 再退出。
 - **Secret**：Provider Secret 加密落库；PostgreSQL 必须提供 Master Key。

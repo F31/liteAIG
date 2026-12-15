@@ -88,6 +88,7 @@ type Server struct {
 	guardrails         GuardrailPublisher
 	systemConfigSvc    SystemConfigService
 	profileView        *ProfileView
+	capabilities       map[string]bool
 
 	authorizer     Authorizer
 	engine         *webkit.Engine
@@ -210,6 +211,10 @@ func (s *Server) WithSystemConfig(svc SystemConfigService) *Server {
 // on the read-only admin surface used by the Console.
 func (s *Server) WithProfile(profile string, capabilities []string) *Server {
 	s.profileView = &ProfileView{Profile: profile, Capabilities: append([]string(nil), capabilities...)}
+	s.capabilities = make(map[string]bool, len(capabilities))
+	for _, capability := range capabilities {
+		s.capabilities[capability] = true
+	}
 	return s
 }
 
@@ -503,8 +508,8 @@ func (s *Server) registerRoutes() {
 	read.Handle("GET /requests", s.requests)
 	read.Handle("GET /usage/{id}", s.usage)
 	read.Handle("GET /audit", s.audit)
-	read.Handle("GET /audit/retention", s.auditRetention)
-	admin.Handle("PUT /audit/retention", s.setAuditRetention)
+	read.Handle("GET /audit/retention", s.auditRetention, s.requireCapability(CapabilityAdvancedRetention))
+	admin.Handle("PUT /audit/retention", s.setAuditRetention, s.requireCapability(CapabilityAdvancedRetention))
 	e.Group("/api/admin", s.requireAuth, s.requireTenantScope, s.rateLimitAdmin, s.requirePermission(rbac.PermEvidenceExport)).
 		Handle("GET /evidence", s.evidence)
 	read.Handle("GET /me", s.me)
@@ -531,17 +536,17 @@ func (s *Server) registerRoutes() {
 		Handle("POST /delegations", s.grantDelegation)
 	e.Group("/api/admin", s.requireAuth, s.requireTenantScope, s.rateLimitAdmin, s.requirePermission(rbac.PermDelegationRevoke)).
 		Handle("DELETE /delegations/{id}", s.revokeDelegation)
-	read.Handle("GET /federation", s.federation)
-	read.Handle("GET /federation/push-outbox", s.pushOutboxDeliveries)
+	read.Handle("GET /federation", s.federation, s.requireCapability(CapabilityFederation))
+	read.Handle("GET /federation/push-outbox", s.pushOutboxDeliveries, s.requireCapability(CapabilityFederation))
 	read.Handle("GET /approvals", s.approvals)
 	e.Group("/api/admin", s.requireAuth, s.requireTenantScope, s.rateLimitAdmin, s.requirePermission(rbac.PermApprovalDecide)).
 		Handle("POST /approvals/{id}/action", s.approvalAction)
 	e.Group("/api/admin", s.requireAuth, s.requireTenantScope, s.rateLimitAdmin, s.requirePermission(rbac.PermExternalAgentSuspend)).
-		Handle("POST /federation/{id}/suspend", s.federationSuspend)
+		Handle("POST /federation/{id}/suspend", s.federationSuspend, s.requireCapability(CapabilityFederation))
 	e.Group("/api/admin", s.requireAuth, s.requireTenantScope, s.rateLimitAdmin, s.requirePermission(rbac.PermExternalAgentSuspend)).
-		Handle("POST /federation/discover", s.federationDiscover)
+		Handle("POST /federation/discover", s.federationDiscover, s.requireCapability(CapabilityFederation))
 	e.Group("/api/admin", s.requireAuth, s.requireTenantScope, s.rateLimitAdmin, s.requirePermission(rbac.PermExternalAgentReview)).
-		Handle("POST /federation/{id}/review", s.federationReview)
+		Handle("POST /federation/{id}/review", s.federationReview, s.requireCapability(CapabilityFederation))
 	read.Handle("GET /agent-graph/{rootTaskId}", s.agentGraph)
 	admin.Handle("GET /users", s.listUsers)
 	admin.Handle("POST /users", s.createUser)

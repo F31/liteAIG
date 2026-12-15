@@ -234,3 +234,15 @@ func TestLiteProfileRejectsSplitPlane(t *testing.T) {
 		t.Fatalf("unexpected helm failure: %s", out)
 	}
 }
+
+func TestLiteProfileExampleRendersSingleSQLiteProcess(t *testing.T) {
+	rendered := renderHelm(t, "-f", filepath.Join(chartDir, "examples", "lite-values.yaml"))
+	for _, required := range []string{"--profile=lite", "--mode=all", "replicas: 1", "kind: PersistentVolumeClaim"} {
+		if !strings.Contains(rendered, required) {
+			t.Fatalf("lite render missing %q", required)
+		}
+	}
+	if strings.Contains(rendered, "--mode=gateway") || strings.Contains(rendered, "--mode=control") {
+		t.Fatalf("lite render unexpectedly included split-plane workloads:\n%s", rendered)
+	}
+}

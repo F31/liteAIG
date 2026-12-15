@@ -195,11 +195,9 @@ Standard 档在 Postgres 上默认启用 RLS，作为 Repository tenant scope �
   `app.tenant_id`；
 - 控制面/后台任务没有 tenant 上下文时使用平台连接（表 owner /
   `liteaig_platform`），用于跨租户运维；
-- 租户连接池按 LRU 懒加载并有数量上限（`--postgres-tenant-pools`，默认 16，
-  每池最多 2 条连接），避免按租户数无限放大 Postgres 连接；
+- 租户连接池按 LRU 懒加载并有数量上限（默认 16，每池最多 2 条连接），
+  避免按租户数无限放大 Postgres 连接；
 - 租户 Admin API 在 `requireAuth` 后注入 tenant，因此同样受 RLS 约束；
-- `--postgres-rls=false` 仅用于受控回滚，会退化为 Repository scope 单层隔离。
-
 数据库用户需要具备创建/授权 `liteaig_app`、`liteaig_platform` 角色的权限
 （通常为数据库 owner 或具备 CREATEROLE/GRANT 的运维角色）。
 

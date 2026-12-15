@@ -50,7 +50,8 @@ type liteGatewayCore struct {
 	// an inbound /a2a request that carries trusted-proxy federated transport
 	// facts and no bearer token is resolved to a federated principal instead
 	// of an API key.
-	inboundFederated *inboundFederatedAuth
+	inboundFederated  *inboundFederatedAuth
+	federationEnabled bool
 }
 
 // inboundFederatedAuth resolves federated inbound identity: it lists the
@@ -64,11 +65,11 @@ type inboundFederatedAuth struct {
 	snapshotFor func(context.Context, string) (*runtime.TenantRuntimeSnapshot, error)
 }
 
-func newLiteGatewayCore(admissionService *admission.Service, pipeline *litePipeline, authenticator *auth.APIKeyAuthenticator, toolCalls *sqlrepo.ToolCallStore, a2aTasks *sqlrepo.A2ATaskStore, httpClient *http.Client, secrets a2aconnector.SecretResolver, federated *inboundFederatedAuth, maxBodyBytes int64) *liteGatewayCore {
+func newLiteGatewayCore(admissionService *admission.Service, pipeline *litePipeline, authenticator *auth.APIKeyAuthenticator, toolCalls *sqlrepo.ToolCallStore, a2aTasks *sqlrepo.A2ATaskStore, httpClient *http.Client, secrets a2aconnector.SecretResolver, federated *inboundFederatedAuth, federationEnabled bool, maxBodyBytes int64) *liteGatewayCore {
 	if maxBodyBytes <= 0 {
 		maxBodyBytes = gatewayMaxBodyBytes
 	}
-	return &liteGatewayCore{admission: admissionService, pipeline: pipeline, authenticator: authenticator, http: httpClient, toolCalls: toolCalls, a2aTasks: a2aTasks, connectors: newConnectorCache(), secrets: secrets, inboundFederated: federated, maxBodyBytes: maxBodyBytes}
+	return &liteGatewayCore{admission: admissionService, pipeline: pipeline, authenticator: authenticator, http: httpClient, toolCalls: toolCalls, a2aTasks: a2aTasks, connectors: newConnectorCache(), secrets: secrets, inboundFederated: federated, federationEnabled: federationEnabled, maxBodyBytes: maxBodyBytes}
 }
 
 // connectorCache reuses the stateless MCP/A2A connectors per base URL so each
@@ -468,6 +469,11 @@ func (c *liteGatewayCore) invokeA2ARelay(ctx context.Context, authResult *auth.R
 		Request: input.Request,
 		Source:  "gateway",
 		Key:     authResult.Key,
+	}
+	if !c.federationEnabled && (isExternalFederatedAgent(authResult.Snapshot, endpoint.AgentID) || authResult.Principal.TrustBoundary == identity.BoundaryExternalFederated) {
+		err := &kernelerrors.Error{Code: "FEDERATION_DISABLED", Message: "federation requires --profile=enterprise"}
+		_ = c.pipeline.finalizeTool(ctx, req, endpoint.AgentID, nil, err)
+		return nil, err
 	}
 	if err := enforceA2AFederation(req, endpoint, "chat"); err != nil {
 		_ = c.pipeline.finalizeTool(ctx, req, endpoint.AgentID, nil, err)

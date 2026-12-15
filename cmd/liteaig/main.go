@@ -40,14 +40,7 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 	adminAddr := flags.String("admin-addr", "127.0.0.1:8081", "address for the Lite management plane (admin API + Console); defaults to loopback because it carries credentials")
 	gatewayAddr := flags.String("gateway-addr", ":8082", "address for the Lite data plane gateway")
 	gatewayRPM := flags.Int("gateway-rpm", 0, "max gateway requests per tenant+project per minute (default 600)")
-	gatewayBurst := flags.Int("gateway-burst", 0, "gateway token-bucket burst (default: equal to --gateway-rpm)")
 	gatewayTPM := flags.Int64("gateway-tpm", 0, "max tokens per tenant+project per minute (0 disables TPM metering)")
-	routingAffinityTTL := flags.Duration("routing-affinity-ttl", 0, "conversation affinity sticky TTL (default 30m)")
-	routingUnavailableTTL := flags.Duration("routing-unavailable-ttl", 0, "deployment unavailable cooldown TTL (default 60s)")
-	routingMetricsWindow := flags.Duration("routing-metrics-window", 0, "adaptive routing rolling metric window (default 1m)")
-	routingFailureThreshold := flags.Float64("routing-failure-threshold", 0, "failure ratio that marks a deployment unhealthy (default 0.5)")
-	routingMinSamples := flags.Int("routing-min-samples", 0, "minimum samples before adaptive health verdicts (default 3)")
-	routingRecoverySamples := flags.Int("routing-recovery-samples", 0, "consecutive successes that clear an unhealthy routing verdict (default 5)")
 	routingMetricsExportLimit := flags.Int("routing-metrics-export-limit", 0, "max adaptive routing deployment samples exported on /metrics (default 4096)")
 	gatewayMaxBodyBytes := flags.Int64("gateway-max-body-bytes", 0, "max inbound data-plane request body bytes (default 1 MiB; raise for audio/vision/files)")
 	gatewayMaxConcurrent := flags.Int("gateway-max-concurrent", 0, "max concurrent gateway data-plane requests (default 1024)")
@@ -62,18 +55,11 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 	accountingSpoolDefaultMode := flags.String("accounting-spool-default-mode", "direct", "spool mode for tenants without explicit policy: direct|soft|hard")
 	dynamicCatalogURL := flags.String("dynamic-catalog-url", "", "external dynamic provider/model catalog feed URL; empty disables it")
 	dynamicCatalogSHA256 := flags.String("dynamic-catalog-sha256", "", "optional SHA256 pin for the dynamic catalog feed body")
-	dynamicCatalogTTL := flags.Duration("dynamic-catalog-ttl", 0, "dynamic provider catalog refresh interval (default 5m)")
-	dynamicCatalogMaxBackoff := flags.Duration("dynamic-catalog-max-backoff", 0, "max exponential backoff after catalog feed failures (default 30m)")
-	semanticCacheCapacity := flags.Int("semantic-cache-capacity", 0, "max vectors in the in-process semantic cache (default 1024)")
-	semanticCacheTTL := flags.Duration("semantic-cache-ttl", 0, "semantic vector TTL; 0 keeps vectors until evicted")
-	semanticCacheTimeout := flags.Duration("semantic-cache-timeout", 0, "total semantic cache lookup timeout including embedding (default 2s)")
-	exactCacheCapacity := flags.Int("exact-cache-capacity", 0, "max entries in the in-process exact cache (default 64; ignored with --coordinator)")
 	attemptTimeout := flags.Duration("attempt-timeout", 0, "non-streaming per-attempt timeout (default 120s)")
 	totalTimeout := flags.Duration("total-timeout", 0, "non-streaming total timeout across retries (default 300s)")
 	streamTotalTimeout := flags.Duration("stream-total-timeout", 0, "overall streaming timeout; 0 means no overall deadline (default 0)")
 	streamIdleTimeout := flags.Duration("stream-idle-timeout", 0, "max gap between streaming chunks (default 60s)")
 	firstTokenTimeout := flags.Duration("first-token-timeout", 0, "max wait for the first streaming chunk before failover (default 30s)")
-	providerTimeout := flags.Duration("provider-timeout", 0, "non-streaming upstream provider timeout (default 120s)")
 	externalGuardrailURL := flags.String("external-guardrail-url", "", "external content-safety endpoint for the streaming shadow guard; empty disables Layer 3")
 	externalGuardrailToken := flags.String("external-guardrail-token", "", "bearer token for the external guardrail endpoint")
 	externalGuardrailTimeout := flags.Duration("external-guardrail-timeout", 0, "external guardrail request timeout (default 2s)")
@@ -88,8 +74,6 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 	coordinatorURL := flags.String("coordinator", "", "Redis/Valkey coordinator URL (redis://host:port/db) for Standard tier budget ledger, concurrency leases, and inflight counters; empty keeps the in-memory Lite implementations")
 	egressAllowCIDRs := flags.String("egress-allow-cidrs", "", "comma-separated private/internal networks reachable by upstream connectors (self-hosted Kubernetes in-cluster providers); all other SSRF guardrails stay enabled")
 	dbDsn := flags.String("db", "", "SQLite DSN for the Lite management plane (empty disables the management plane)")
-	postgresRLS := flags.Bool("postgres-rls", true, "enable PostgreSQL row-level security and tenant-scoped connection pools; set false only for controlled rollback")
-	postgresTenantPools := flags.Int("postgres-tenant-pools", 16, "max lazy per-tenant Postgres connection pools (2 connections each); size against max_connections")
 	minPasswordSize := flags.Int("min-password-size", 0, "minimum admin/console password length for setup and password reset (default 8); lowering it weakens security and is intended for local development only")
 	cookieSecure := flags.Bool("cookie-secure", true, "set the Secure flag on the admin session cookie (requires HTTPS); set to false for plain-HTTP local development")
 	oidcIssuer := flags.String("oidc-issuer", "", "OIDC issuer URL for SSO; empty keeps local login only (JWKS is fetched from <issuer>/.well-known/jwks.json)")
@@ -233,68 +217,54 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 			signer = parsed
 		}
 		lite, composeErr = app.NewLite(context.Background(), app.LiteOptions{
-			DSN:                         *dbDsn,
-			Profile:                     profile,
-			PostgresRLS:                 postgresRLS,
-			PostgresTenantPools:         *postgresTenantPools,
-			AdminAddr:                   *adminAddr,
-			GatewayAddr:                 *gatewayAddr,
-			BaseURL:                     publicBaseURL(*gatewayAddr),
-			Lifecycle:                   lifecycle,
-			OIDC:                        oidcOptions,
-			Analytics:                   analyticsOptions,
-			WebhookURL:                  *webhookURL,
-			Mail:                        mailOptions,
-			OTLPTracesEndpoint:          *otlpTracesEndpoint,
-			OTLPMetricsEndpoint:         *otlpMetricsEndpoint,
-			OTLPLogsEndpoint:            *otlpLogsEndpoint,
-			GatewayRPM:                  *gatewayRPM,
-			GatewayBurst:                *gatewayBurst,
-			GatewayTPM:                  *gatewayTPM,
-			AffinityTTL:                 *routingAffinityTTL,
-			UnavailableTTL:              *routingUnavailableTTL,
-			RoutingMetricsWindow:        *routingMetricsWindow,
-			RoutingFailureThreshold:     *routingFailureThreshold,
-			RoutingMinSamples:           *routingMinSamples,
-			RoutingRecoverySamples:      *routingRecoverySamples,
-			RoutingMetricsExportLimit:   *routingMetricsExportLimit,
-			GatewayMaxBodyBytes:         *gatewayMaxBodyBytes,
-			GatewayMaxConcurrent:        *gatewayMaxConcurrent,
-			GatewayMaxQueue:             *gatewayMaxQueue,
-			GatewayQueueTimeout:         *gatewayQueueTimeout,
-			GatewayMaxStreamBytes:       *gatewayMaxStreamBytes,
-			GatewayMaxActiveStreamBytes: *gatewayMaxActiveStreamBytes,
-			GatewayTenantMaxConcurrent:  *gatewayTenantMaxConcurrent,
-			GatewayTenantMaxQueue:       *gatewayTenantMaxQueue,
-			GatewayTenantQueueTimeout:   *gatewayTenantQueueTimeout,
-			AccountingSpoolDir:          *accountingSpoolDir,
-			AccountingSpoolDefaultMode:  *accountingSpoolDefaultMode,
-			DynamicCatalogURL:           *dynamicCatalogURL,
-			DynamicCatalogSHA256:        *dynamicCatalogSHA256,
-			DynamicCatalogTTL:           *dynamicCatalogTTL,
-			DynamicCatalogMaxBackoff:    *dynamicCatalogMaxBackoff,
-			SemanticCacheCapacity:       *semanticCacheCapacity,
-			SemanticCacheTTL:            *semanticCacheTTL,
-			SemanticCacheTimeout:        *semanticCacheTimeout,
-			ExactCacheCapacity:          *exactCacheCapacity,
-			AttemptTimeout:              *attemptTimeout,
-			TotalTimeout:                *totalTimeout,
-			StreamTotalTimeout:          *streamTotalTimeout,
-			StreamIdleTimeout:           *streamIdleTimeout,
-			FirstTokenTimeout:           *firstTokenTimeout,
-			ProviderTimeout:             *providerTimeout,
-			ExternalGuardrailURL:        *externalGuardrailURL,
-			ExternalGuardrailToken:      *externalGuardrailToken,
-			ExternalGuardrailTimeout:    *externalGuardrailTimeout,
-			ExternalGuardrailFailMode:   *externalGuardrailFailMode,
-			BundleSigner:                signer,
-			BundleToken:                 *bundleToken,
-			ControlURL:                  *controlURL,
-			BundlePublicKeyHex:          *bundlePublicKey,
-			CoordinatorURL:              *coordinatorURL,
-			EgressAllowCIDRs:            splitCommaList(*egressAllowCIDRs),
-			MinPasswordSize:             *minPasswordSize,
-			CookieSecure:                cookieSecure,
+			DSN:                 *dbDsn,
+			Profile:             profile,
+			BaseURL:             publicBaseURL(*gatewayAddr),
+			Lifecycle:           lifecycle,
+			OIDC:                oidcOptions,
+			Analytics:           analyticsOptions,
+			WebhookURL:          *webhookURL,
+			Mail:                mailOptions,
+			OTLPTracesEndpoint:  *otlpTracesEndpoint,
+			OTLPMetricsEndpoint: *otlpMetricsEndpoint,
+			OTLPLogsEndpoint:    *otlpLogsEndpoint,
+			Gateway: app.GatewayOptions{
+				RequestsPerMinute:    *gatewayRPM,
+				TPM:                  *gatewayTPM,
+				MaxBodyBytes:         *gatewayMaxBodyBytes,
+				MaxConcurrent:        *gatewayMaxConcurrent,
+				MaxQueue:             *gatewayMaxQueue,
+				QueueTimeout:         *gatewayQueueTimeout,
+				MaxStreamBytes:       *gatewayMaxStreamBytes,
+				MaxActiveStreamBytes: *gatewayMaxActiveStreamBytes,
+				TenantMaxConcurrent:  *gatewayTenantMaxConcurrent,
+				TenantMaxQueue:       *gatewayTenantMaxQueue,
+				TenantQueueTimeout:   *gatewayTenantQueueTimeout,
+			},
+			RoutingMetricsExportLimit:  *routingMetricsExportLimit,
+			AccountingSpoolDir:         *accountingSpoolDir,
+			AccountingSpoolDefaultMode: *accountingSpoolDefaultMode,
+			DynamicCatalogURL:          *dynamicCatalogURL,
+			DynamicCatalogSHA256:       *dynamicCatalogSHA256,
+			Timeouts: app.TimeoutOptions{
+				Attempt:     *attemptTimeout,
+				Total:       *totalTimeout,
+				StreamTotal: *streamTotalTimeout,
+				StreamIdle:  *streamIdleTimeout,
+				FirstToken:  *firstTokenTimeout,
+			},
+			ExternalGuardrailURL:      *externalGuardrailURL,
+			ExternalGuardrailToken:    *externalGuardrailToken,
+			ExternalGuardrailTimeout:  *externalGuardrailTimeout,
+			ExternalGuardrailFailMode: *externalGuardrailFailMode,
+			BundleSigner:              signer,
+			BundleToken:               *bundleToken,
+			ControlURL:                *controlURL,
+			BundlePublicKeyHex:        *bundlePublicKey,
+			CoordinatorURL:            *coordinatorURL,
+			EgressAllowCIDRs:          splitCommaList(*egressAllowCIDRs),
+			MinPasswordSize:           *minPasswordSize,
+			CookieSecure:              cookieSecure,
 		})
 		if composeErr != nil {
 			fmt.Fprintln(stderr, "lite:", composeErr)
@@ -427,7 +397,7 @@ func profileRank(profile app.Profile) int {
 func minimumFlagProfile(name string) app.Profile {
 	switch name {
 	case "coordinator", "control-url", "bundle-signing-key", "bundle-token", "bundle-public-key",
-		"dynamic-catalog-url", "dynamic-catalog-sha256", "dynamic-catalog-ttl", "dynamic-catalog-max-backoff",
+		"dynamic-catalog-url", "dynamic-catalog-sha256",
 		"otlp-traces-endpoint", "otlp-metrics-endpoint", "otlp-logs-endpoint",
 		"analytics-clickhouse-url", "analytics-clickhouse-table":
 		return app.ProfileStandard

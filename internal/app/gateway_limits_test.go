@@ -18,15 +18,15 @@ func TestNewGatewayLimiterDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("default limiter = %v, %v", limiter, err)
 	}
 	for _, options := range []LiteOptions{
-		{GatewayMaxConcurrent: -1},
-		{GatewayMaxQueue: -1},
-		{GatewayQueueTimeout: -1},
+		{Gateway: GatewayOptions{MaxConcurrent: -1}},
+		{Gateway: GatewayOptions{MaxQueue: -1}},
+		{Gateway: GatewayOptions{QueueTimeout: -1}},
 	} {
 		if _, err := newGatewayLimiter(options); err == nil {
 			t.Fatalf("invalid options accepted: %+v", options)
 		}
 	}
-	configured, err := newGatewayLimiter(LiteOptions{GatewayMaxConcurrent: 8, GatewayMaxQueue: 4, GatewayQueueTimeout: 100})
+	configured, err := newGatewayLimiter(LiteOptions{Gateway: GatewayOptions{MaxConcurrent: 8, MaxQueue: 4, QueueTimeout: 100}})
 	if err != nil || configured == nil {
 		t.Fatalf("configured limiter = %v, %v", configured, err)
 	}
@@ -35,9 +35,9 @@ func TestNewGatewayLimiterDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("default tenant bulkhead = %v, %v", bulkhead, err)
 	}
 	for _, options := range []LiteOptions{
-		{GatewayTenantMaxConcurrent: -1},
-		{GatewayTenantMaxQueue: -1},
-		{GatewayTenantQueueTimeout: -1},
+		{Gateway: GatewayOptions{TenantMaxConcurrent: -1}},
+		{Gateway: GatewayOptions{TenantMaxQueue: -1}},
+		{Gateway: GatewayOptions{TenantQueueTimeout: -1}},
 	} {
 		if _, err := newTenantBulkhead(options); err == nil {
 			t.Fatalf("invalid tenant bulkhead options accepted: %+v", options)

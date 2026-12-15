@@ -10,24 +10,25 @@ import (
 // Lite options. Zero values use the backpressure defaults; negative values are
 // rejected at startup.
 func newGatewayLimiter(options LiteOptions) (*backpressure.Limiter, error) {
+	gateway := options.Gateway
 	cfg := backpressure.DefaultConfig()
-	if options.GatewayMaxConcurrent < 0 {
+	if gateway.MaxConcurrent < 0 {
 		return nil, errors.New("gateway max concurrent must not be negative")
 	}
-	if options.GatewayMaxConcurrent > 0 {
-		cfg.MaxConcurrent = options.GatewayMaxConcurrent
+	if gateway.MaxConcurrent > 0 {
+		cfg.MaxConcurrent = gateway.MaxConcurrent
 	}
-	if options.GatewayMaxQueue < 0 {
+	if gateway.MaxQueue < 0 {
 		return nil, errors.New("gateway max queue must not be negative")
 	}
-	if options.GatewayMaxQueue > 0 {
-		cfg.MaxQueue = options.GatewayMaxQueue
+	if gateway.MaxQueue > 0 {
+		cfg.MaxQueue = gateway.MaxQueue
 	}
-	if options.GatewayQueueTimeout < 0 {
+	if gateway.QueueTimeout < 0 {
 		return nil, errors.New("gateway queue timeout must not be negative")
 	}
-	if options.GatewayQueueTimeout > 0 {
-		cfg.QueueTimeout = options.GatewayQueueTimeout
+	if gateway.QueueTimeout > 0 {
+		cfg.QueueTimeout = gateway.QueueTimeout
 	}
 	return backpressure.New(cfg)
 }
@@ -36,24 +37,25 @@ func newGatewayLimiter(options LiteOptions) (*backpressure.Limiter, error) {
 // Lite options. Zero values use backpressure defaults; negative values are
 // rejected at startup.
 func newTenantBulkhead(options LiteOptions) (*backpressure.KeyedLimiter, error) {
+	gateway := options.Gateway
 	cfg := backpressure.DefaultTenantKeyedConfig()
-	if options.GatewayTenantMaxConcurrent < 0 {
+	if gateway.TenantMaxConcurrent < 0 {
 		return nil, errors.New("gateway tenant max concurrent must not be negative")
 	}
-	if options.GatewayTenantMaxConcurrent > 0 {
-		cfg.PerKey.MaxConcurrent = options.GatewayTenantMaxConcurrent
+	if gateway.TenantMaxConcurrent > 0 {
+		cfg.PerKey.MaxConcurrent = gateway.TenantMaxConcurrent
 	}
-	if options.GatewayTenantMaxQueue < 0 {
+	if gateway.TenantMaxQueue < 0 {
 		return nil, errors.New("gateway tenant max queue must not be negative")
 	}
-	if options.GatewayTenantMaxQueue > 0 {
-		cfg.PerKey.MaxQueue = options.GatewayTenantMaxQueue
+	if gateway.TenantMaxQueue > 0 {
+		cfg.PerKey.MaxQueue = gateway.TenantMaxQueue
 	}
-	if options.GatewayTenantQueueTimeout < 0 {
+	if gateway.TenantQueueTimeout < 0 {
 		return nil, errors.New("gateway tenant queue timeout must not be negative")
 	}
-	if options.GatewayTenantQueueTimeout > 0 {
-		cfg.PerKey.QueueTimeout = options.GatewayTenantQueueTimeout
+	if gateway.TenantQueueTimeout > 0 {
+		cfg.PerKey.QueueTimeout = gateway.TenantQueueTimeout
 	}
 	return backpressure.NewKeyed(cfg)
 }

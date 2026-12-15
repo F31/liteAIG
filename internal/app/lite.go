@@ -64,6 +64,50 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
+// TimeoutOptions configures execution deadlines. Zero values default from
+// retry.DefaultPolicy; streaming has no overall deadline unless StreamTotal is
+// explicitly set, while first-token and idle timeouts still bound stalls.
+type TimeoutOptions struct {
+	Attempt     time.Duration
+	Total       time.Duration
+	StreamTotal time.Duration
+	StreamIdle  time.Duration
+	FirstToken  time.Duration
+	Provider    time.Duration
+}
+
+// GatewayOptions configures the data-plane admission, rate, and memory limits.
+type GatewayOptions struct {
+	// RequestsPerMinute caps gateway requests per tenant+project per minute; 0
+	// uses the built-in 600 RPM default. The token bucket burst equals this
+	// limit. TPM caps tokens per tenant+project per minute; 0 disables TPM
+	// metering.
+	RequestsPerMinute int
+	TPM               int64
+
+	// MaxBodyBytes bounds inbound data-plane request bodies. Zero uses the
+	// built-in default. Audio/vision/file endpoints usually need a larger
+	// value than plain chat traffic.
+	MaxBodyBytes int64
+	// MaxConcurrent, MaxQueue and QueueTimeout bound process-wide data-plane
+	// admission. Zero values use defaults (1024 concurrent, 256 queued, 2s
+	// queue wait); negative values are rejected.
+	MaxConcurrent int
+	MaxQueue      int
+	QueueTimeout  time.Duration
+	// MaxStreamBytes bounds one streaming response's accumulated bytes
+	// (default 16 MiB). MaxActiveStreamBytes bounds the sum across all active
+	// streams in the process (default 256 MiB); negative values are rejected.
+	MaxStreamBytes       int64
+	MaxActiveStreamBytes int64
+	// TenantMaxConcurrent, TenantMaxQueue and TenantQueueTimeout isolate
+	// concurrent work per tenant/project/model. Zero values use defaults
+	// (64 concurrent, 8 queued, 1s wait); negative values are rejected.
+	TenantMaxConcurrent int
+	TenantMaxQueue      int
+	TenantQueueTimeout  time.Duration
+}
+
 // LiteOptions configures the runnable Lite management plane.
 type LiteOptions struct {
 	DSN string
@@ -71,15 +115,10 @@ type LiteOptions struct {
 	// standard, or enterprise. Features outside the profile fail startup
 	// instead of being silently ignored.
 	Profile Profile
-	// PostgresRLS enables row-level security and tenant-scoped pools for
-	// PostgreSQL. Nil means enabled; set false only for controlled rollback.
-	PostgresRLS *bool
 	// PostgresTenantPools bounds lazily-created per-tenant connection pools.
 	// Each pool keeps at most two connections; size this against Postgres
 	// max_connections.
 	PostgresTenantPools int
-	AdminAddr           string
-	GatewayAddr         string
 	BaseURL             string       // gateway base URL used in SDK examples
 	Lifecycle           *Lifecycle   // shared drain lifecycle (created by Lite when nil)
 	DrainConfig         DrainConfig  // used when Lifecycle is nil
@@ -92,37 +131,9 @@ type LiteOptions struct {
 	OTLPMetricsEndpoint string // optional OTLP/HTTP metrics endpoint
 	OTLPLogsEndpoint    string // optional OTLP/HTTP logs endpoint
 
-	// GatewayRPM caps gateway requests per tenant+project per minute; 0 uses
-	// the built-in 600 RPM default. GatewayBurst is the token bucket capacity
-	// (0 means the burst equals GatewayRPM). GatewayTPM caps tokens per
-	// tenant+project per minute; 0 disables TPM metering.
-	GatewayRPM   int
-	GatewayBurst int
-	GatewayTPM   int64
-
-	// GatewayMaxBodyBytes bounds inbound data-plane request bodies. Zero uses
-	// the built-in default. Audio/vision/file endpoints usually need a larger
-	// value than plain chat traffic.
-	GatewayMaxBodyBytes int64
-	// GatewayMaxConcurrent, GatewayMaxQueue and GatewayQueueTimeout bound
-	// process-wide data-plane admission. Zero values use defaults (1024
-	// concurrent, 256 queued, 2s queue wait); negative values are rejected.
-	GatewayMaxConcurrent int
-	GatewayMaxQueue      int
-	GatewayQueueTimeout  time.Duration
-	// GatewayMaxStreamBytes bounds one streaming response's accumulated bytes
-	// (default 16 MiB). GatewayMaxActiveStreamBytes bounds the sum across all
-	// active streams in the process (default 256 MiB); negative values are
-	// rejected.
-	GatewayMaxStreamBytes       int64
-	GatewayMaxActiveStreamBytes int64
-	// GatewayTenantMaxConcurrent, GatewayTenantMaxQueue and
-	// GatewayTenantQueueTimeout isolate concurrent work per tenant/project/model.
-	// Zero values use defaults (64 concurrent, 8 queued, 1s wait); negative
-	// values are rejected.
-	GatewayTenantMaxConcurrent int
-	GatewayTenantMaxQueue      int
-	GatewayTenantQueueTimeout  time.Duration
+	// Gateway groups rate limits, body limits, admission backpressure, stream
+	// memory budgets, and per-tenant bulkhead settings.
+	Gateway GatewayOptions
 
 	// AccountingSpoolDir optionally enables the durable accounting WAL for
 	// databases without a local file path (for example Postgres). Empty derives
@@ -177,15 +188,8 @@ type LiteOptions struct {
 	SemanticCacheTimeout time.Duration
 	ExactCacheCapacity   int
 
-	// Execution timeouts are zero-value defaults from retry.DefaultPolicy.
-	// Streaming responses have no overall deadline unless StreamTotalTimeout
-	// is explicitly set; first-token and idle timeouts still bound stalls.
-	AttemptTimeout     time.Duration
-	TotalTimeout       time.Duration
-	StreamTotalTimeout time.Duration
-	StreamIdleTimeout  time.Duration
-	FirstTokenTimeout  time.Duration
-	ProviderTimeout    time.Duration
+	// Timeouts configure execution deadlines; zero values keep retry defaults.
+	Timeouts TimeoutOptions
 
 	// ExternalGuardrailURL enables the Layer 3 streaming shadow guard against
 	// an external content-safety service. The same egress/SSRF policy as model
@@ -406,7 +410,7 @@ type liteFoundation struct {
 	hasher         *password.Argon2id
 }
 
-func openLiteFoundation(ctx context.Context, dsn string, postgresRLS bool, tenantPools int) (*liteFoundation, error) {
+func openLiteFoundation(ctx context.Context, dsn string, tenantPools int) (*liteFoundation, error) {
 	db, err := openLiteStorage(ctx, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open lite storage: %w", err)
@@ -423,16 +427,12 @@ func openLiteFoundation(ctx context.Context, dsn string, postgresRLS bool, tenan
 		return fail(fmt.Errorf("apply lite migrations: %w", err))
 	}
 	if isPostgresDSN(dsn) {
-		if postgresRLS {
-			if err := postgres.EnableRLS(ctx, db); err != nil {
-				return fail(fmt.Errorf("enable postgres RLS: %w", err))
-			}
-			router, err = postgres.NewTenantRouter(dsn, db, tenantPools)
-			if err != nil {
-				return fail(fmt.Errorf("build postgres tenant router: %w", err))
-			}
-		} else {
-			log.Printf("lite: WARNING: PostgreSQL RLS disabled by configuration; tenant isolation relies on repository scoping")
+		if err := postgres.EnableRLS(ctx, db); err != nil {
+			return fail(fmt.Errorf("enable postgres RLS: %w", err))
+		}
+		router, err = postgres.NewTenantRouter(dsn, db, tenantPools)
+		if err != nil {
+			return fail(fmt.Errorf("build postgres tenant router: %w", err))
 		}
 	}
 	masterKey, err := loadLiteMasterKey(dsn)
@@ -797,11 +797,7 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	if err != nil {
 		return nil, err
 	}
-	postgresRLS := true
-	if options.PostgresRLS != nil {
-		postgresRLS = *options.PostgresRLS
-	}
-	foundation, err := openLiteFoundation(ctx, options.DSN, postgresRLS, options.PostgresTenantPools)
+	foundation, err := openLiteFoundation(ctx, options.DSN, options.PostgresTenantPools)
 	if err != nil {
 		return nil, err
 	}
@@ -1020,23 +1016,23 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	approvalService.SetEventSink(events)
 	configService.SetEventSink(events)
 	execPolicy := retry.DefaultPolicy()
-	if options.AttemptTimeout > 0 {
-		execPolicy.AttemptTimeout = options.AttemptTimeout
+	if options.Timeouts.Attempt > 0 {
+		execPolicy.AttemptTimeout = options.Timeouts.Attempt
 	}
-	if options.TotalTimeout > 0 {
-		execPolicy.TotalTimeout = options.TotalTimeout
+	if options.Timeouts.Total > 0 {
+		execPolicy.TotalTimeout = options.Timeouts.Total
 	}
-	if options.StreamTotalTimeout > 0 {
-		execPolicy.StreamTotalTimeout = options.StreamTotalTimeout
+	if options.Timeouts.StreamTotal > 0 {
+		execPolicy.StreamTotalTimeout = options.Timeouts.StreamTotal
 	}
-	if options.StreamIdleTimeout > 0 {
-		execPolicy.StreamIdleTimeout = options.StreamIdleTimeout
+	if options.Timeouts.StreamIdle > 0 {
+		execPolicy.StreamIdleTimeout = options.Timeouts.StreamIdle
 	}
-	if options.FirstTokenTimeout > 0 {
-		execPolicy.FirstTokenTimeout = options.FirstTokenTimeout
+	if options.Timeouts.FirstToken > 0 {
+		execPolicy.FirstTokenTimeout = options.Timeouts.FirstToken
 	}
-	if options.ProviderTimeout > 0 {
-		execPolicy.ProviderTimeout = options.ProviderTimeout
+	if options.Timeouts.Provider > 0 {
+		execPolicy.ProviderTimeout = options.Timeouts.Provider
 	}
 	pipeline, err := newLitePipeline(litePipelineOptions{
 		Accounting:                  accountingRepo,
@@ -1050,8 +1046,8 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 		Streams:                     lifecycle.Streams(),
 		Approvals:                   approvalCheckpoint,
 		Events:                      events,
-		RatePolicy:                  rate.Policy{RequestsPerMinute: options.GatewayRPM, Burst: options.GatewayBurst},
-		GatewayTPM:                  options.GatewayTPM,
+		RatePolicy:                  rate.Policy{RequestsPerMinute: options.Gateway.RequestsPerMinute},
+		GatewayTPM:                  options.Gateway.TPM,
 		Probe:                       prober.Probe,
 		Coordinator:                 coord,
 		ExecPolicy:                  execPolicy,
@@ -1063,8 +1059,8 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 		RoutingRecoverySamples:      options.RoutingRecoverySamples,
 		RoutingMetricsExportLimit:   options.RoutingMetricsExportLimit,
 		SemanticCacheTimeout:        options.SemanticCacheTimeout,
-		GatewayMaxStreamBytes:       options.GatewayMaxStreamBytes,
-		GatewayMaxActiveStreamBytes: options.GatewayMaxActiveStreamBytes,
+		GatewayMaxStreamBytes:       options.Gateway.MaxStreamBytes,
+		GatewayMaxActiveStreamBytes: options.Gateway.MaxActiveStreamBytes,
 		Bulkhead:                    tenantBulkhead,
 	})
 	if err != nil {
@@ -1112,7 +1108,7 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 
 	// Data plane: bearer-token auth + admission + the governed pipeline behind
 	// an OpenAI/Anthropic-compatible HTTP gateway.
-	maxBodyBytes := options.GatewayMaxBodyBytes
+	maxBodyBytes := options.Gateway.MaxBodyBytes
 	if maxBodyBytes <= 0 {
 		maxBodyBytes = gatewayMaxBodyBytes
 	}
@@ -1129,28 +1125,31 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	federationLifecycle := federation.NewLifecycleWithStore(foundation.clock.Now, foundation.store.Federation)
 	// Lite is single-tenant: the federated caller scope resolves to the sole
 	// tenant and its compiled runtime snapshot.
-	federatedAuth := &inboundFederatedAuth{
-		resolver: federation.NewResolver(federationLifecycle),
-		tenants: func(ctx context.Context) ([]tenancy.TenantScope, error) {
-			tenant, tenantErr := tenancyRepo.FirstTenant(ctx)
-			if tenantErr != nil {
-				if errors.Is(tenantErr, tenancy.ErrNotFound) {
-					return nil, nil
+	var federatedAuth *inboundFederatedAuth
+	if options.Profile.Allows(CapabilityFederation) {
+		federatedAuth = &inboundFederatedAuth{
+			resolver: federation.NewResolver(federationLifecycle),
+			tenants: func(ctx context.Context) ([]tenancy.TenantScope, error) {
+				tenant, tenantErr := tenancyRepo.FirstTenant(ctx)
+				if tenantErr != nil {
+					if errors.Is(tenantErr, tenancy.ErrNotFound) {
+						return nil, nil
+					}
+					return nil, tenantErr
 				}
-				return nil, tenantErr
-			}
-			return []tenancy.TenantScope{{TenantID: tenant.ID}}, nil
-		},
-		snapshotFor: func(ctx context.Context, tenantID string) (*runtime.TenantRuntimeSnapshot, error) {
-			snapshot, ok := registry.TenantByID(tenantID)
-			if !ok || snapshot == nil {
-				return nil, tenancy.ErrNotFound
-			}
-			return snapshot, nil
-		},
+				return []tenancy.TenantScope{{TenantID: tenant.ID}}, nil
+			},
+			snapshotFor: func(ctx context.Context, tenantID string) (*runtime.TenantRuntimeSnapshot, error) {
+				snapshot, ok := registry.TenantByID(tenantID)
+				if !ok || snapshot == nil {
+					return nil, tenancy.ErrNotFound
+				}
+				return snapshot, nil
+			},
+		}
 	}
 	pushSigningSecret, _ := foundation.pepper.Resolve(ctx, localPepperRef)
-	gatewayServer := gatewayserver.New(newLiteGatewayCore(admissionService, pipeline, authenticator, toolCalls, foundation.store.A2ATask, egressClient, foundation.secretProvider, federatedAuth, maxBodyBytes), gatewayserver.Config{
+	gatewayServer := gatewayserver.New(newLiteGatewayCore(admissionService, pipeline, authenticator, toolCalls, foundation.store.A2ATask, egressClient, foundation.secretProvider, federatedAuth, options.Profile.Allows(CapabilityFederation), maxBodyBytes), gatewayserver.Config{
 		MaxBodyBytes:         maxBodyBytes,
 		LocalAgentCard:       options.AgentCard,
 		Middleware:           []webkit.Middleware{drainGate(lifecycle)},
@@ -1298,11 +1297,13 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	controlBackend.SetHealthView(capabilities.Health)
 	controlBackend.SetApprovalLister(approvals.List)
 	controlBackend.SetApprovalAction(approvals.Decide)
-	controlBackend.SetFederationSuspend(fed.Suspend)
-	controlBackend.SetAgentGraph(agentGraph.Build)
-	controlBackend.SetFederationOverlay(fed.Overlay)
-	controlBackend.SetFederationDiscover(fed.Discover)
-	controlBackend.SetFederationReview(fed.Review)
+	if options.Profile.Allows(CapabilityFederation) {
+		controlBackend.SetFederationSuspend(fed.Suspend)
+		controlBackend.SetAgentGraph(agentGraph.Build)
+		controlBackend.SetFederationOverlay(fed.Overlay)
+		controlBackend.SetFederationDiscover(fed.Discover)
+		controlBackend.SetFederationReview(fed.Review)
+	}
 	controlBackend.SetPushDeliveries(fed.PushDeliveries)
 	controlBackend.SetDelegations(capabilities.Delegations)
 	controlBackend.SetGrantDelegation(capabilities.GrantDelegation)
@@ -1419,12 +1420,14 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 			case <-retentionCtx.Done():
 				return
 			case <-ticker.C:
-				if removed, retentionErr := capabilities.purgeExpiredAudit(retentionCtx, time.Now()); retentionErr != nil {
-					log.Printf("lite: audit retention purge: %v", retentionErr)
-				} else {
-					recordAuditPurge(removed, time.Now())
-					if removed > 0 {
-						log.Printf("lite: audit retention purged %d expired event(s)", removed)
+				if options.Profile.Allows(CapabilityAdvancedRetention) {
+					if removed, retentionErr := capabilities.purgeExpiredAudit(retentionCtx, time.Now()); retentionErr != nil {
+						log.Printf("lite: audit retention purge: %v", retentionErr)
+					} else {
+						recordAuditPurge(removed, time.Now())
+						if removed > 0 {
+							log.Printf("lite: audit retention purged %d expired event(s)", removed)
+						}
 					}
 				}
 				now := time.Now()

@@ -7,7 +7,7 @@
 > **2026-10-18 更正**：Postgres RLS 已在启动路径启用。数据面与租户
 > Admin 请求通过 `TenantRouter` 使用 `liteaig_app` 角色和
 > `app.tenant_id`；控制面/后台任务使用平台连接。RLS 现作为 Repository
-> tenant scope 之外的第二道防线，`--postgres-rls=false` 仅用于回滚。
+> tenant scope 之外的第二道防线，RLS 始终启用。
 
 ## 一、总览
 
@@ -41,7 +41,7 @@
 
 **2026-09-09 更新（C2）**：备份/恢复与 DR 演练已落地：新增 `scripts/backup-liteaig.sh`（SQLite 用 `sqlite3 .backup` 在线热备 + `*.masterkey` sidecar 打包，Postgres 用 `pg_dump -Fc`，支持 `PG_DUMP`/`PG_RESTORE` 覆盖以匹配 server 主版本）与 `scripts/restore-liteaig.sh`（按 MANIFEST 还原 SQLite 文件+sidecar 或 `pg_restore` 进目标库），新增 `docs/DR_RUNBOOK.md` 含 RPO/RTO、SQLite/Postgres 损毁演练与校验清单。SQLite 与 Postgres 往返均已在本地实机验证。
 
-**2026-09-09 更新（C3）**：网关性能基准已落地：新增 `internal/loadtest` 与 `cmd/loadbench`，可对真实 Gateway `/v1/chat/completions` 执行非流式 RPS/P50/P95/P99 与流式 TTFT/P99 压测，并通过 `--rps-floor`、`--p99-ms-floor`、`--max-error-rate` 作为 release SLO gate。报告支持 JSON 与文件落盘，错误按 `errorSummary` 聚合；本地 SQLite + mock OpenAI provider 实测：chat 746 RPS / P99 62ms / 0 错误，stream 1721 RPS / TTFT P99 8ms / 0 错误（benchmark 实例需显式提高 `--gateway-rpm/--gateway-burst`，避免默认 600 RPM 干扰压测）。
+**2026-09-09 更新（C3）**：网关性能基准已落地：新增 `internal/loadtest` 与 `cmd/loadbench`，可对真实 Gateway `/v1/chat/completions` 执行非流式 RPS/P50/P95/P99 与流式 TTFT/P99 压测，并通过 `--rps-floor`、`--p99-ms-floor`、`--max-error-rate` 作为 release SLO gate。报告支持 JSON 与文件落盘，错误按 `errorSummary` 聚合；本地 SQLite + mock OpenAI provider 实测：chat 746 RPS / P99 62ms / 0 错误，stream 1721 RPS / TTFT P99 8ms / 0 错误（benchmark 实例需显式提高 `--gateway-rpm`（burst 等于 RPM），避免默认 600 RPM 干扰压测）。
 
 **2026-09-09 更新（A2）**：MCP Tasks 治理最小切片已落地：Gateway `/mcp` 现在接受 `tasks/*` JSON-RPC 方法，将其作为同名 Tool resource 进入现有 auth、tool policy、approval、rate、budget、resilience、tool-call ledger 与 accounting 闭环；MCP connector 对 `tasks/*` 保留原始 method/params 转发，并把任意 JSON-RPC `result` 原样返回。该切片让 LiteAIG 成为 MCP Tasks 的治理点，但不内置任务存储/调度器；完整 Tasks 生命周期仍由上游 MCP server 承担。
 
