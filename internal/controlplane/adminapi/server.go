@@ -87,6 +87,7 @@ type Server struct {
 	playgroundStreamer PlaygroundStreamer
 	guardrails         GuardrailPublisher
 	systemConfigSvc    SystemConfigService
+	profileView        *ProfileView
 
 	authorizer     Authorizer
 	engine         *webkit.Engine
@@ -202,6 +203,13 @@ func (s *Server) WithTenantMemberships(checker TenantMembershipChecker) *Server 
 // service makes the routes answer 501 NOT_IMPLEMENTED.
 func (s *Server) WithSystemConfig(svc SystemConfigService) *Server {
 	s.systemConfigSvc = svc
+	return s
+}
+
+// WithProfile exposes the active product profile and its enabled capabilities
+// on the read-only admin surface used by the Console.
+func (s *Server) WithProfile(profile string, capabilities []string) *Server {
+	s.profileView = &ProfileView{Profile: profile, Capabilities: append([]string(nil), capabilities...)}
 	return s
 }
 
@@ -500,6 +508,7 @@ func (s *Server) registerRoutes() {
 	e.Group("/api/admin", s.requireAuth, s.requireTenantScope, s.rateLimitAdmin, s.requirePermission(rbac.PermEvidenceExport)).
 		Handle("GET /evidence", s.evidence)
 	read.Handle("GET /me", s.me)
+	read.Handle("GET /profile", s.profile)
 	read.Handle("GET /health", s.health)
 	read.Handle("GET /alerts", s.alerts)
 	read.Handle("GET /alerts/rules", s.alertRules)

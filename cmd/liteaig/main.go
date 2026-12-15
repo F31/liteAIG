@@ -35,6 +35,7 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 	flags := flag.NewFlagSet("liteaig", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	modeValue := flags.String("mode", string(app.ModeAll), "runtime mode: all, gateway, or control")
+	profileValue := flags.String("profile", string(app.ProfileLite), "product profile: lite, standard, or enterprise")
 	readyAddr := flags.String("ready-addr", ":8080", "address for the readiness server")
 	adminAddr := flags.String("admin-addr", "127.0.0.1:8081", "address for the Lite management plane (admin API + Console); defaults to loopback because it carries credentials")
 	gatewayAddr := flags.String("gateway-addr", ":8082", "address for the Lite data plane gateway")
@@ -47,6 +48,7 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 	routingFailureThreshold := flags.Float64("routing-failure-threshold", 0, "failure ratio that marks a deployment unhealthy (default 0.5)")
 	routingMinSamples := flags.Int("routing-min-samples", 0, "minimum samples before adaptive health verdicts (default 3)")
 	routingRecoverySamples := flags.Int("routing-recovery-samples", 0, "consecutive successes that clear an unhealthy routing verdict (default 5)")
+	routingMetricsExportLimit := flags.Int("routing-metrics-export-limit", 0, "max adaptive routing deployment samples exported on /metrics (default 4096)")
 	gatewayMaxBodyBytes := flags.Int64("gateway-max-body-bytes", 0, "max inbound data-plane request body bytes (default 1 MiB; raise for audio/vision/files)")
 	gatewayMaxConcurrent := flags.Int("gateway-max-concurrent", 0, "max concurrent gateway data-plane requests (default 1024)")
 	gatewayMaxQueue := flags.Int("gateway-max-queue", 0, "max queued gateway requests before 503 overload (default 256)")
@@ -116,6 +118,7 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 	streamDrainTimeout := flags.Duration("stream-drain-timeout", 0, "long-stream drain timeout (default 60s)")
 	forceShutdownTimeout := flags.Duration("force-shutdown-timeout", 0, "hard cap on drain (default 70s)")
 	showVersion := flags.Bool("version", false, "print version and exit")
+	configureFlagUsage(flags, stderr, profileFromArgs(args))
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -127,6 +130,15 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 	mode, err := app.ParseMode(*modeValue)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	profile, err := app.ParseProfile(*profileValue)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if profile == app.ProfileLite && mode != app.ModeAll {
+		fmt.Fprintf(stderr, "profile lite requires --mode=all; use --profile=standard or --profile=enterprise for --mode=%s\n", mode)
 		return 2
 	}
 	plan := app.Compose(mode)
@@ -222,6 +234,7 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 		}
 		lite, composeErr = app.NewLite(context.Background(), app.LiteOptions{
 			DSN:                         *dbDsn,
+			Profile:                     profile,
 			PostgresRLS:                 postgresRLS,
 			PostgresTenantPools:         *postgresTenantPools,
 			AdminAddr:                   *adminAddr,
@@ -244,6 +257,7 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 			RoutingFailureThreshold:     *routingFailureThreshold,
 			RoutingMinSamples:           *routingMinSamples,
 			RoutingRecoverySamples:      *routingRecoverySamples,
+			RoutingMetricsExportLimit:   *routingMetricsExportLimit,
 			GatewayMaxBodyBytes:         *gatewayMaxBodyBytes,
 			GatewayMaxConcurrent:        *gatewayMaxConcurrent,
 			GatewayMaxQueue:             *gatewayMaxQueue,
@@ -314,7 +328,7 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 		}
 	}
 
-	fmt.Fprintf(stdout, "liteaig %s mode=%s gateway=%t control=%t ready-addr=%s admin-addr=%s gateway-addr=%s management=%t oidc=%t analytics=%t mail=%t coordinator=%t\n", version, plan.Mode, plan.Gateway, plan.Control, *readyAddr, *adminAddr, *gatewayAddr, admin != nil, *oidcIssuer != "", *analyticsBaseURL != "" && *analyticsTable != "", *smtpHost != "", *coordinatorURL != "")
+	fmt.Fprintf(stdout, "liteaig %s profile=%s mode=%s gateway=%t control=%t ready-addr=%s admin-addr=%s gateway-addr=%s management=%t oidc=%t analytics=%t mail=%t coordinator=%t\n", version, profile, plan.Mode, plan.Gateway, plan.Control, *readyAddr, *adminAddr, *gatewayAddr, admin != nil, *oidcIssuer != "", *analyticsBaseURL != "" && *analyticsTable != "", *smtpHost != "", *coordinatorURL != "")
 
 	if err := lifecycle.WaitForSignal(context.Background(), signalChannel); err != nil {
 		fmt.Fprintln(stderr, "drain:", err)
@@ -374,4 +388,66 @@ func isLoopbackAddr(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// profileFromArgs finds --profile before flag parsing so help output can be
+// scoped to the selected product envelope. Invalid values fall back to lite
+// and are reported by the normal parser below.
+func profileFromArgs(args []string) app.Profile {
+	profile := app.ProfileLite
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		for _, prefix := range []string{"--profile=", "-profile="} {
+			if strings.HasPrefix(arg, prefix) {
+				if parsed, err := app.ParseProfile(strings.TrimPrefix(arg, prefix)); err == nil {
+					profile = parsed
+				}
+			}
+		}
+		if (arg == "--profile" || arg == "-profile") && i+1 < len(args) {
+			if parsed, err := app.ParseProfile(args[i+1]); err == nil {
+				profile = parsed
+			}
+		}
+	}
+	return profile
+}
+
+func profileRank(profile app.Profile) int {
+	switch profile {
+	case app.ProfileEnterprise:
+		return 2
+	case app.ProfileStandard:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func minimumFlagProfile(name string) app.Profile {
+	switch name {
+	case "coordinator", "control-url", "bundle-signing-key", "bundle-token", "bundle-public-key",
+		"dynamic-catalog-url", "dynamic-catalog-sha256", "dynamic-catalog-ttl", "dynamic-catalog-max-backoff",
+		"otlp-traces-endpoint", "otlp-metrics-endpoint", "otlp-logs-endpoint",
+		"analytics-clickhouse-url", "analytics-clickhouse-table":
+		return app.ProfileStandard
+	case "oidc-issuer", "oidc-client-id", "oidc-audience", "oidc-authz-endpoint", "oidc-token-endpoint",
+		"oidc-redirect-uri", "oidc-admin-subjects", "oidc-operator-subjects", "oidc-state-ttl",
+		"external-guardrail-url", "external-guardrail-token", "external-guardrail-timeout", "external-guardrail-fail-mode":
+		return app.ProfileEnterprise
+	default:
+		return app.ProfileLite
+	}
+}
+
+func configureFlagUsage(flags *flag.FlagSet, output io.Writer, profile app.Profile) {
+	flags.Usage = func() {
+		fmt.Fprintf(output, "Usage of liteaig (profile %s):\n", profile)
+		flags.VisitAll(func(f *flag.Flag) {
+			if profileRank(minimumFlagProfile(f.Name)) > profileRank(profile) {
+				return
+			}
+			fmt.Fprintf(output, "  -%s\n    \t%s (default %s)\n", f.Name, f.Usage, f.DefValue)
+		})
+	}
 }

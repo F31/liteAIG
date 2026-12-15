@@ -51,6 +51,9 @@ func workload(t *testing.T, values map[string]any, name string) map[string]any {
 
 func TestChartDefaultsEncodeGatewayHABaseline(t *testing.T) {
 	values := readValues(t)
+	if values["profile"] != "standard" {
+		t.Fatalf("chart default profile = %v, want standard HA baseline", values["profile"])
+	}
 	gateway := workload(t, values, "gateway")
 	if gateway["mode"] != "gateway" || gateway["replicas"].(int) < 3 {
 		t.Fatalf("gateway defaults = %+v", gateway)
@@ -183,6 +186,7 @@ func TestSplitPlaneExampleRendersStandardTierMultiReplica(t *testing.T) {
 		"name: liteaig-liteaig-control",
 		"replicas: 3",
 		"replicas: 2",
+		"--profile=standard",
 		"--mode=gateway",
 		"--mode=control",
 		"--db=$(LITEAIG_DATABASE_DSN)",
@@ -203,5 +207,30 @@ func TestSplitPlaneExampleRendersStandardTierMultiReplica(t *testing.T) {
 		if strings.Contains(rendered, forbidden) {
 			t.Fatalf("split-plane render included SQLite artifact %q", forbidden)
 		}
+	}
+}
+
+func TestEnterpriseProfileExampleRenders(t *testing.T) {
+	rendered := renderHelm(t, "-f", filepath.Join(chartDir, "examples", "enterprise-values.yaml"))
+	for _, required := range []string{"--profile=enterprise", "--mode=gateway", "--mode=control"} {
+		if !strings.Contains(rendered, required) {
+			t.Fatalf("enterprise render missing %q", required)
+		}
+	}
+}
+
+func TestLiteProfileRejectsSplitPlane(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm is not installed")
+	}
+	cmd := exec.Command("helm", "template", "liteaig", chartDir,
+		"-f", filepath.Join(chartDir, "examples", "split-plane-values.yaml"),
+		"--set", "profile=lite")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("helm template accepted lite profile with split workloads: %s", out)
+	}
+	if !strings.Contains(string(out), "profile lite requires mode=all") {
+		t.Fatalf("unexpected helm failure: %s", out)
 	}
 }

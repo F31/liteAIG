@@ -3,6 +3,7 @@
   "type": "object",
   "additionalProperties": true,
   "properties": {
+    "profile": { "type": "string", "enum": ["lite", "standard", "enterprise"] },
     "image": {
       "type": "object",
       "required": ["repository", "pullPolicy"],

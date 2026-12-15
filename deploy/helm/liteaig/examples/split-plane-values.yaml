@@ -1,6 +1,7 @@
-# Example Standard-tier split-plane deployment values. Secrets are referenced,
-# not inlined: create `liteaig-standard` with database_dsn, coordinator_url,
+# Example Standard-tier split-plane deployment values.
+# Secrets are referenced, not inlined: create `liteaig-standard` with database_dsn, coordinator_url,
 # liteaig_master_key, bundle_token, bundle_signing_key, and bundle_public_key.
+profile: standard
 existingSecret:
   name: liteaig-standard
   envFrom: false

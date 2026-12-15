@@ -67,6 +67,10 @@ import (
 // LiteOptions configures the runnable Lite management plane.
 type LiteOptions struct {
 	DSN string
+	// Profile selects the product capability envelope: lite (default),
+	// standard, or enterprise. Features outside the profile fail startup
+	// instead of being silently ignored.
+	Profile Profile
 	// PostgresRLS enables row-level security and tenant-scoped pools for
 	// PostgreSQL. Nil means enabled; set false only for controlled rollback.
 	PostgresRLS *bool
@@ -138,6 +142,9 @@ type LiteOptions struct {
 	// RoutingRecoverySamples clears a prior failure burst after this many
 	// consecutive successes; zero uses the default 5.
 	RoutingRecoverySamples int
+	// RoutingMetricsExportLimit caps deployment samples exported by /metrics
+	// to bound cardinality; zero uses the default 4096.
+	RoutingMetricsExportLimit int
 
 	// AffinityTTL and UnavailableTTL tune the in-memory/Redis routing state
 	// windows. Zero uses the built-in defaults (30m conversation affinity,
@@ -635,7 +642,7 @@ func buildLiteAdmin(controlBackend *backend.ControlBackend, f *liteFoundation, o
 		return nil, err
 	}
 	log.Printf("lite: setup bootstrap token (send as X-Bootstrap-Token for remote console initialization): %s", bootstrapToken)
-	server := adminapi.New(adminapi.AllOf(controlBackend), sessions).WithUserManagement(f.store.LocalCredentials, f.hasher, f.ids).WithTenantMemberships(f.store.Organization).WithSystemConfig(controlBackend).WithBootstrapToken(bootstrapToken).WithEventSink(events)
+	server := adminapi.New(adminapi.AllOf(controlBackend), sessions).WithUserManagement(f.store.LocalCredentials, f.hasher, f.ids).WithTenantMemberships(f.store.Organization).WithSystemConfig(controlBackend).WithBootstrapToken(bootstrapToken).WithEventSink(events).WithProfile(string(options.Profile), options.Profile.Capabilities())
 	oidcLogin, err := newOIDCLogin(sessions, options.OIDC, egressClient)
 	if err != nil {
 		return nil, err
@@ -757,6 +764,14 @@ func wireAccountingSpool(dsn, spoolDirOverride, defaultMode string, accountingRe
 // seeded key pepper, repositories, domain services, Admin API, session
 // endpoints, and the embedded Console.
 func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
+	profile, err := ParseProfile(string(options.Profile))
+	if err != nil {
+		return nil, err
+	}
+	options.Profile = profile
+	if err := validateProfileOptions(profile, options); err != nil {
+		return nil, err
+	}
 	// Single egress posture for all upstream connector traffic (model, MCP,
 	// A2A, webhooks, and the setup wizard's provider probe).
 	// EgressAllowCIDRs lets a self-hosted operator reach in-cluster Service
@@ -1046,6 +1061,7 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 		RoutingFailureThreshold:     options.RoutingFailureThreshold,
 		RoutingMinSamples:           options.RoutingMinSamples,
 		RoutingRecoverySamples:      options.RoutingRecoverySamples,
+		RoutingMetricsExportLimit:   options.RoutingMetricsExportLimit,
 		SemanticCacheTimeout:        options.SemanticCacheTimeout,
 		GatewayMaxStreamBytes:       options.GatewayMaxStreamBytes,
 		GatewayMaxActiveStreamBytes: options.GatewayMaxActiveStreamBytes,

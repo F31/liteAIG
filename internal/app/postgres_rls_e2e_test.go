@@ -27,7 +27,7 @@ func TestPostgresRLSDataPlanePipeline(t *testing.T) {
 	}
 	t.Setenv("LITEAIG_MASTER_KEY", base64.StdEncoding.EncodeToString(key))
 	provider := newTestProviderServer(t)
-	lite, err := NewLite(context.Background(), LiteOptions{DSN: dsn})
+	lite, err := NewLite(context.Background(), LiteOptions{DSN: dsn, Profile: ProfileStandard})
 	if err != nil {
 		t.Fatal(err)
 	}

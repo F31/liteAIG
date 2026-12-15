@@ -43,6 +43,17 @@ func main() {
 		}
 		violations = append(violations, apiViolations...)
 	}
+	budget, err := architecture.LoadBudget(root)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	budgetViolations, err := architecture.CheckBudget(root, budget, packages)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	violations = append(violations, budgetViolations...)
 	architecture.SortViolations(violations)
 	if len(violations) > 0 {
 		for _, violation := range violations {

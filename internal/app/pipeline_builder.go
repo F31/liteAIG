@@ -41,6 +41,9 @@ func buildRoutingMetrics(opts litePipelineOptions) *routingMetrics {
 	if opts.RoutingRecoverySamples > 0 {
 		metrics.recoverySamples = opts.RoutingRecoverySamples
 	}
+	if opts.RoutingMetricsExportLimit > 0 {
+		metrics.exportLimit = opts.RoutingMetricsExportLimit
+	}
 	return metrics
 }
 
@@ -105,6 +108,7 @@ type litePipelineOptions struct {
 	RoutingFailureThreshold     float64
 	RoutingMinSamples           int
 	RoutingRecoverySamples      int
+	RoutingMetricsExportLimit   int
 	SemanticCacheTimeout        time.Duration
 	GatewayMaxStreamBytes       int64
 	GatewayMaxActiveStreamBytes int64
@@ -132,6 +136,9 @@ func newLitePipeline(opts litePipelineOptions) (*litePipeline, error) {
 	}
 	if opts.RoutingRecoverySamples < 0 {
 		return nil, errors.New("routing recovery samples must not be negative")
+	}
+	if opts.RoutingMetricsExportLimit < 0 {
+		return nil, errors.New("routing metrics export limit must not be negative")
 	}
 	if opts.GatewayMaxStreamBytes < 0 || opts.GatewayMaxActiveStreamBytes < 0 {
 		return nil, errors.New("stream byte limits must not be negative")

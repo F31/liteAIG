@@ -30,6 +30,7 @@ import {
   RuntimeResources,
 } from "../api/client";
 import { hasPermission, isAdminRole, useAuth } from "../state/auth";
+import { useCapability } from "../state/profile";
 import { capabilityOptions } from "./resources/constants";
 import { useTenantConfigDraft } from "./resources/useTenantConfigDraft";
 
@@ -59,6 +60,7 @@ export default function Governance() {
   const canReview = hasPermission(scopes, "external_agent.review");
   const canGrantDelegation = hasPermission(scopes, "delegation.grant");
   const canRevokeDelegation = hasPermission(scopes, "delegation.revoke");
+  const federationEnabled = useCapability("federation");
   const [activationTarget, setActivationTarget] = useState<string>();
   const [activationPassword, setActivationPassword] = useState("");
   const runtime = useQuery({
@@ -134,6 +136,7 @@ export default function Governance() {
   const federation = useQuery({
     queryKey: ["federation"],
     queryFn: () => api<FederationView>("/api/admin/federation"),
+    enabled: federationEnabled,
   });
   const approvals = useQuery({
     queryKey: ["approvals"],
@@ -935,97 +938,101 @@ export default function Governance() {
               </Space>
             ),
           },
-          {
-            key: "federation",
-            label: t("federatedAgents"),
-            children: (
-              <Card loading={federation.isLoading}>
-                {canSuspend && (
-                  <Space
-                    direction="vertical"
-                    style={{ width: "100%" }}
-                    size="middle"
-                  >
-                    <Typography.Title level={5}>
-                      {t("discoverAgentCard")}
-                    </Typography.Title>
-                    <Form
-                      layout="inline"
-                      onFinish={(values: {
-                        url: string;
-                        name?: string;
-                        pem?: string;
-                      }) =>
-                        discover.mutate({
-                          url: values.url,
-                          name: values.name ?? "",
-                          verificationKeys: values.pem?.trim()
-                            ? [{ alg: "RS256", pem: values.pem.trim() }]
-                            : [],
-                        })
-                      }
-                    >
-                      <Form.Item
-                        name="url"
-                        label={t("agentCardUrl")}
-                        rules={[{ required: true }]}
-                      >
-                        <Input
-                          aria-label={t("agentCardUrl")}
-                          placeholder={t("agentCardUrl")}
-                          style={{ width: 300 }}
-                        />
-                      </Form.Item>
-                      <Form.Item name="name" label={t("agentCardName")}>
-                        <Input
-                          aria-label={t("agentCardName")}
-                          placeholder={t("agentCardName")}
-                          style={{ width: 200 }}
-                        />
-                      </Form.Item>
-                      <Form.Item name="pem" label={t("verificationKey")}>
-                        <Input.TextArea
-                          aria-label={t("verificationKey")}
-                          placeholder={t("verificationKey")}
-                          rows={2}
-                          style={{ width: 320 }}
-                        />
-                      </Form.Item>
-                      <Form.Item>
-                        <Button
-                          type="primary"
-                          htmlType="submit"
-                          loading={discover.isPending}
+          ...(federationEnabled
+            ? [
+                {
+                  key: "federation",
+                  label: t("federatedAgents"),
+                  children: (
+                    <Card loading={federation.isLoading}>
+                      {canSuspend && (
+                        <Space
+                          direction="vertical"
+                          style={{ width: "100%" }}
+                          size="middle"
                         >
-                          {t("discover")}
-                        </Button>
-                      </Form.Item>
-                    </Form>
-                  </Space>
-                )}
-                <Typography.Title level={5}>
-                  {t("trustRelationships")}
-                </Typography.Title>
-                <Table
-                  rowKey="id"
-                  columns={relationshipColumns}
-                  dataSource={federation.data?.relationships ?? []}
-                  pagination={{ pageSize: 10 }}
-                  locale={{ emptyText: t("empty") }}
-                />
-                <Typography.Title level={5}>
-                  {t("federatedAgents")}
-                </Typography.Title>
-                <Table
-                  rowKey="id"
-                  columns={agentColumns}
-                  dataSource={federation.data?.externalAgents ?? []}
-                  pagination={{ pageSize: 10 }}
-                  locale={{ emptyText: t("empty") }}
-                />
-              </Card>
-            ),
-          },
+                          <Typography.Title level={5}>
+                            {t("discoverAgentCard")}
+                          </Typography.Title>
+                          <Form
+                            layout="inline"
+                            onFinish={(values: {
+                              url: string;
+                              name?: string;
+                              pem?: string;
+                            }) =>
+                              discover.mutate({
+                                url: values.url,
+                                name: values.name ?? "",
+                                verificationKeys: values.pem?.trim()
+                                  ? [{ alg: "RS256", pem: values.pem.trim() }]
+                                  : [],
+                              })
+                            }
+                          >
+                            <Form.Item
+                              name="url"
+                              label={t("agentCardUrl")}
+                              rules={[{ required: true }]}
+                            >
+                              <Input
+                                aria-label={t("agentCardUrl")}
+                                placeholder={t("agentCardUrl")}
+                                style={{ width: 300 }}
+                              />
+                            </Form.Item>
+                            <Form.Item name="name" label={t("agentCardName")}>
+                              <Input
+                                aria-label={t("agentCardName")}
+                                placeholder={t("agentCardName")}
+                                style={{ width: 200 }}
+                              />
+                            </Form.Item>
+                            <Form.Item name="pem" label={t("verificationKey")}>
+                              <Input.TextArea
+                                aria-label={t("verificationKey")}
+                                placeholder={t("verificationKey")}
+                                rows={2}
+                                style={{ width: 320 }}
+                              />
+                            </Form.Item>
+                            <Form.Item>
+                              <Button
+                                type="primary"
+                                htmlType="submit"
+                                loading={discover.isPending}
+                              >
+                                {t("discover")}
+                              </Button>
+                            </Form.Item>
+                          </Form>
+                        </Space>
+                      )}
+                      <Typography.Title level={5}>
+                        {t("trustRelationships")}
+                      </Typography.Title>
+                      <Table
+                        rowKey="id"
+                        columns={relationshipColumns}
+                        dataSource={federation.data?.relationships ?? []}
+                        pagination={{ pageSize: 10 }}
+                        locale={{ emptyText: t("empty") }}
+                      />
+                      <Typography.Title level={5}>
+                        {t("federatedAgents")}
+                      </Typography.Title>
+                      <Table
+                        rowKey="id"
+                        columns={agentColumns}
+                        dataSource={federation.data?.externalAgents ?? []}
+                        pagination={{ pageSize: 10 }}
+                        locale={{ emptyText: t("empty") }}
+                      />
+                    </Card>
+                  ),
+                },
+              ]
+            : []),
           {
             key: "approvals",
             label: t("approvals"),

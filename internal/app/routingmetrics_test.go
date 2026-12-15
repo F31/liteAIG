@@ -217,3 +217,15 @@ func TestRoutingMetricsExportRespectsCardinalityLimit(t *testing.T) {
 		t.Fatalf("export len=%d dropped=%d, want len=%d dropped=1", len(samples), dropped, routingMetricsExportLimit)
 	}
 }
+
+func TestBuildRoutingMetricsExportLimit(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	metrics := buildRoutingMetrics(litePipelineOptions{Clock: fixedClock{now: now}, RoutingMetricsExportLimit: 2})
+	for _, id := range []string{"dep-a", "dep-b", "dep-c"} {
+		metrics.observe("tenant", id, 50, 0, 0, true)
+	}
+	samples, dropped := metrics.export(now)
+	if len(samples) != 2 || dropped != 1 {
+		t.Fatalf("export len=%d dropped=%d, want len=2 dropped=1", len(samples), dropped)
+	}
+}

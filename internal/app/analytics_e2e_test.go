@@ -48,6 +48,7 @@ func TestAnalyticsSinkForwardsRedactedEvents(t *testing.T) {
 
 	lite, err := NewLite(context.Background(), LiteOptions{
 		DSN:       testMemoryDSN(t, "analytics-sink"),
+		Profile:   ProfileStandard,
 		Analytics: &AnalyticsOptions{BaseURL: clickhouse.URL, Table: "analytics_events"},
 	})
 	if err != nil {

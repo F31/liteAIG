@@ -51,6 +51,7 @@ type routingMetrics struct {
 	failureThreshold float64
 	minSamples       int
 	recoverySamples  int
+	exportLimit      int
 	latencyBuckets   []float64
 }
 
@@ -58,7 +59,7 @@ func newRoutingMetrics(clock contracts.Clock) *routingMetrics {
 	return &routingMetrics{
 		clock: clock, stats: map[deploymentMetricKey]*deploymentStats{},
 		window: metricsWindow, failureThreshold: 0.5, minSamples: 3, recoverySamples: 5,
-		latencyBuckets: routingLatencyBuckets,
+		exportLimit: routingMetricsExportLimit, latencyBuckets: routingLatencyBuckets,
 	}
 }
 
@@ -201,10 +202,14 @@ func (m *routingMetrics) export(now time.Time) ([]RoutingMetricSample, int) {
 		}
 		return samples[i].TenantID < samples[j].TenantID
 	})
+	limit := m.exportLimit
+	if limit <= 0 {
+		limit = routingMetricsExportLimit
+	}
 	dropped := 0
-	if len(samples) > routingMetricsExportLimit {
-		dropped = len(samples) - routingMetricsExportLimit
-		samples = samples[:routingMetricsExportLimit]
+	if len(samples) > limit {
+		dropped = len(samples) - limit
+		samples = samples[:limit]
 	}
 	return samples, dropped
 }

@@ -61,4 +61,7 @@ app.kubernetes.io/component: {{ .name }}
 {{- if and $db.enabled .workload.autoscaling.enabled -}}
 {{- fail (printf "invalid database values for %s: SQLite persistence requires autoscaling.enabled=false" .name) -}}
 {{- end -}}
+{{- if and (eq .root.Values.profile "lite") (ne .workload.mode "all") -}}
+{{- fail (printf "profile lite requires mode=all; set profile=standard for split-plane workload %s" .name) -}}
+{{- end -}}
 {{- end -}}

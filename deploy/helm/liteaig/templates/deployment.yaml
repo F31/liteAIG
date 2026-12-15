@@ -58,6 +58,7 @@ spec:
           image: "{{ $.Values.image.repository }}:{{ default $.Chart.AppVersion $.Values.image.tag }}"
           imagePullPolicy: {{ $.Values.image.pullPolicy }}
           args:
+            - --profile={{ $.Values.profile }}
             - --mode={{ $workload.mode }}
             - --ready-addr=:8080
             - --drain-timeout={{ $.Values.drain.drainTimeoutSeconds }}s

@@ -115,6 +115,7 @@ func seedPostgresOutbox(t *testing.T, dsn, callbackURL string, n int) {
 func startLiteGatewayProcess(t *testing.T, bin, dsn, redisURL, readyPort, gatewayPort string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(bin,
+		"--profile", "standard",
 		"--mode", "gateway",
 		"--db", dsn,
 		"--coordinator", redisURL,

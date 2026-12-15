@@ -1,0 +1,25 @@
+# Example Enterprise-tier values. Start from split-plane-values.yaml, set
+# profile: enterprise, and supply the add-on secrets/arguments you enable.
+# This file only demonstrates the profile switch; add OIDC, external shadow
+# guard, and DR settings in your environment-specific values.
+profile: enterprise
+
+existingSecret:
+  name: liteaig-enterprise
+  envFrom: false
+
+workloads:
+  gateway:
+    enabled: true
+    mode: gateway
+    replicas: 3
+    database:
+      enabled: false
+      dir: /data
+  control:
+    enabled: true
+    mode: control
+    replicas: 2
+    database:
+      enabled: false
+      dir: /data

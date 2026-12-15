@@ -21,6 +21,7 @@ func splitControl(t *testing.T, dir string, token string, signer *bundle.Signer)
 	t.Helper()
 	lite, err := NewLite(context.Background(), LiteOptions{
 		DSN:          "file:" + filepath.Join(dir, "control.db"),
+		Profile:      ProfileStandard,
 		BundleSigner: signer,
 		BundleToken:  token,
 	})
@@ -83,6 +84,7 @@ func splitGateway(t *testing.T, dir, name, controlURL, token, publicKeyHex strin
 	}
 	lite, err := NewLite(context.Background(), LiteOptions{
 		DSN:                "file:" + filepath.Join(gatewayDir, "gw.db"),
+		Profile:            ProfileStandard,
 		GatewayAddr:        "127.0.0.1:0",
 		ControlURL:         controlURL,
 		BundleToken:        token,

@@ -1,3 +1,8 @@
+# Product capability envelope wired through --profile. This chart's default HA
+# baseline is the Standard tier; use profile=enterprise for SSO/add-on packs or
+# profile=lite with a single mode=all SQLite workload.
+profile: standard
+
 image:
   repository: ghcr.io/f31/liteaig
   tag: ""

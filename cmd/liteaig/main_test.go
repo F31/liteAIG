@@ -21,7 +21,11 @@ func TestRunModes(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			closed := make(chan struct{})
 			close(closed)
-			if code := run([]string{"--mode=" + tt.mode, "--ready-addr=127.0.0.1:0"}, &stdout, &stderr, closed); code != 0 {
+			args := []string{"--mode=" + tt.mode, "--ready-addr=127.0.0.1:0"}
+			if tt.mode != "all" {
+				args = append(args, "--profile=standard")
+			}
+			if code := run(args, &stdout, &stderr, closed); code != 0 {
 				t.Fatalf("run() code = %d, stderr = %q", code, stderr.String())
 			}
 			if !strings.Contains(stdout.String(), tt.want) {
@@ -52,6 +56,9 @@ func TestRunModesStartOnlySelectedPlanes(t *testing.T) {
 				"--ready-addr=127.0.0.1:0",
 				"--admin-addr=127.0.0.1:0",
 				"--gateway-addr=127.0.0.1:0",
+			}
+			if tt.mode != "all" {
+				args = append(args, "--profile=standard")
 			}
 			if code := run(args, &stdout, &stderr, closed); code != 0 {
 				t.Fatalf("run() code = %d, stderr = %q", code, stderr.String())
@@ -124,6 +131,7 @@ func TestRunWarnsOnNonLoopbackAdminAddr(t *testing.T) {
 	close(closed)
 	args := []string{
 		"--mode=control",
+		"--profile=standard",
 		"--db=file:" + t.TempDir() + "/lite.db",
 		"--ready-addr=127.0.0.1:0",
 		"--admin-addr=0.0.0.0:0",
@@ -133,5 +141,36 @@ func TestRunWarnsOnNonLoopbackAdminAddr(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "reachable off-loopback") {
 		t.Fatalf("stderr = %q, want off-loopback warning", stderr.String())
+	}
+}
+
+func TestHelpFiltersFlagsByProfile(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--profile=lite", "--help"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("lite help code = %d, want 2", code)
+	}
+	liteHelp := stderr.String()
+	if !strings.Contains(liteHelp, "\n  -gateway-rpm") || strings.Contains(liteHelp, "\n  -oidc-issuer") || strings.Contains(liteHelp, "\n  -coordinator") {
+		t.Fatalf("lite help should show core flags and omit higher-profile flags: %s", liteHelp)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"--profile=enterprise", "--help"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("enterprise help code = %d, want 2", code)
+	}
+	if enterpriseHelp := stderr.String(); !strings.Contains(enterpriseHelp, "\n  -oidc-issuer") || !strings.Contains(enterpriseHelp, "\n  -coordinator") {
+		t.Fatalf("enterprise help missing higher-profile flags: %s", enterpriseHelp)
+	}
+}
+
+func TestRunRejectsInvalidProfileAndLiteSplitMode(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--profile=bogus", "--ready-addr=127.0.0.1:0"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "invalid profile") {
+		t.Fatalf("invalid profile code=%d stderr=%q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"--mode=gateway", "--ready-addr=127.0.0.1:0"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "profile lite requires --mode=all") {
+		t.Fatalf("lite split mode code=%d stderr=%q", code, stderr.String())
 	}
 }

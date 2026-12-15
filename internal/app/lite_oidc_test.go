@@ -47,7 +47,8 @@ func TestOIDCEndpointsEnabledWhenConfigured(t *testing.T) {
 	defer token.Close()
 
 	lite, err := NewLite(context.Background(), LiteOptions{
-		DSN: testMemoryDSN(t, "oidc-on"),
+		DSN:     testMemoryDSN(t, "oidc-on"),
+		Profile: ProfileEnterprise,
 		OIDC: &OIDCOptions{
 			Issuer:                jwks.URL,
 			ClientID:              "liteaig-console",
@@ -95,8 +96,9 @@ func TestOIDCEndpointsEnabledWhenConfigured(t *testing.T) {
 
 func TestOIDCPartialConfigurationFailsStartup(t *testing.T) {
 	if _, err := NewLite(context.Background(), LiteOptions{
-		DSN:  testMemoryDSN(t, "oidc-bad"),
-		OIDC: &OIDCOptions{Issuer: "http://127.0.0.1:1", ClientID: "client"},
+		DSN:     testMemoryDSN(t, "oidc-bad"),
+		Profile: ProfileEnterprise,
+		OIDC:    &OIDCOptions{Issuer: "http://127.0.0.1:1", ClientID: "client"},
 	}); err == nil {
 		t.Fatal("startup succeeded with an incomplete OIDC configuration")
 	}

@@ -103,8 +103,8 @@ as core correctness, not a separate feature toggle.
 LiteAIG is a **fixed-pipeline microkernel**. A small kernel owns the canonical
 interaction model, the seven-stage pipeline, immutable tenant snapshots, and
 controlled extension ports. Everything else is a governed component, adapter,
-connector, store, or control-plane service. **Lite and Standard are deployment
-profiles, not different architectures.**
+connector, store, or control-plane service. **Lite, Standard, and Enterprise are
+capability profiles, not different architectures.**
 
 ### Architectural invariants
 
@@ -237,6 +237,13 @@ tenants and security fail-closed policies still win.
 | Cache | In-process exact + bounded semantic | Redis exact + in-process semantic |
 | Failure behavior | Restart/recover from local state | CP outage keeps LKG; replica loss handled by HPA/PDB |
 | Operations | Minimal single binary | HPA/PDB, drain, multi-replica, external stores |
+
+Select the envelope with `--profile=lite|standard|enterprise` (default: `lite`).
+Using PostgreSQL, Redis coordination, split mode, dynamic catalog, or OTLP under
+`lite` (or OIDC/external Layer 3 shadow guard below `enterprise`) fails startup
+instead of being silently ignored. See
+[`docs/PRODUCT_ENVELOPE.md`](docs/PRODUCT_ENVELOPE.md) for the capability matrix,
+non-goals, and add-on packaging.
 
 Enterprise uses the same binary with multi-AZ PostgreSQL/Redis, three or more
 AZs, and region DR. Full Enterprise HA/DR evidence remains on the roadmap and
