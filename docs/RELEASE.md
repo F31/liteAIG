@@ -6,10 +6,11 @@ Run it from a clean workspace before creating a `v*` tag.
 ## 0. Release Workflow Preflight
 
 The `release` workflow runs a `preflight` job before `build-publish`; tag pushes
-and dry-run dispatches both require it to pass. It covers Console check/build,
-Go formatting/module/vet/staticcheck, architecture and complexity budgets,
-guardrail benchmark baseline, profile boundary matrix, Helm profile tests,
-gateway load smoke, full race tests, and binary build.
+and dry-run dispatches both require it to pass. It covers Console check/build and production dependency audit,
+Go formatting/module/vet/staticcheck/vulnerability scan, gitleaks, architecture
+and complexity budgets, guardrail benchmark baseline, profile boundary matrix,
+Helm profile tests, gateway load smoke, full race tests, binary build, and
+container smoke.
 
 ## 1. Pre-Tag Gates
 

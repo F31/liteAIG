@@ -26,7 +26,7 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     permissions:
       contents: read
     services:
@@ -58,11 +58,13 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.25.x"
+          go-version: "1.26.x"
           cache: true
 
       - name: Set up Node
@@ -82,6 +84,25 @@ jobs:
       - name: Check Console
         run: npm run check
         working-directory: web/console
+
+      - name: Audit Console production dependencies
+        run: npm audit --omit=dev --audit-level=high
+        working-directory: web/console
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+
+      - name: Scan Go vulnerabilities
+        env:
+          GOTOOLCHAIN: auto
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
+
+      - name: Scan for secrets with gitleaks
+        run: |
+          set -eu
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks
+          gitleaks version
+          gitleaks detect --source . --log-opts="--all" --no-banner --exit-code 1
 
       - name: Verify formatting
         run: test -z "$(gofmt -l .)"
@@ -109,6 +130,12 @@ jobs:
         run: |
           go test -count=1 ./internal/app -run '^(TestParseProfile|TestValidateProfileOptions|TestLiteAdminProfileEndpoint|TestLiteProfileRejectsFederationConfigPublish|TestLiteEvidenceExportEndToEnd|TestPostgresRLSDataPlanePipeline|TestSplitModeGatewaysActivateAndSurviveControlDown|TestA2AFederationTrustEnforced|TestA2AInboundFederatedPrincipal)$'
 
+      - name: Install kubeconform
+        run: |
+          set -eu
+          version="0.6.7"
+          curl -sSfL "https://github.com/yannh/kubeconform/releases/download/v${version}/kubeconform-linux-amd64.tar.gz" | sudo tar -xz -C /usr/local/bin kubeconform
+
       - name: Helm chart profile tests
         run: |
           bash scripts/check-k8s.sh
@@ -125,6 +152,47 @@ jobs:
 
       - name: Build single binary
         run: go build -trimpath -o /tmp/liteaig ./cmd/liteaig
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build container for preflight smoke
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: liteaig:preflight
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke the container (non-root, mounted SQLite data dir)
+        run: |
+          set -eu
+          data_dir="$(mktemp -d)"
+          chmod 0777 "$data_dir"
+          if ! id="$(docker run --pull=never --platform linux/amd64 -d -p 18201:18201 \
+              -v "$data_dir:/data" liteaig:preflight \
+              --db file:/data/liteaig.db \
+              --admin-addr 0.0.0.0:18201 \
+              --ready-addr 127.0.0.1:18200 \
+              --gateway-addr 127.0.0.1:18202)"; then
+            docker images liteaig:preflight || true
+            echo "docker run failed to start the container"
+            exit 1
+          fi
+          cleanup() { docker rm -f "$id" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          for i in $(seq 1 45); do
+            if curl --noproxy '*' --fail --silent http://127.0.0.1:18201/api/admin/oidc/config >/dev/null; then
+              echo "container admin origin is serving"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs "$id" || true
+          echo "container did not become ready"
+          exit 1
 
   build-publish:
     needs: preflight
