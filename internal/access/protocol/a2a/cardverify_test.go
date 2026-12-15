@@ -10,7 +10,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"math/big"
 	"reflect"
 	"testing"
 )
@@ -185,9 +184,7 @@ func TestVerifyCardSignatureES256Vector(t *testing.T) {
 	if err := json.Unmarshal(rawJSON, &card); err != nil {
 		t.Fatal(err)
 	}
-	x := decodePoint(t, es256VectorX)
-	y := decodePoint(t, es256VectorY)
-	public := &ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}
+	public := decodeES256Point(t, es256VectorX, es256VectorY)
 	if err := VerifyCardSignature(&card, PublicKey{Algorithm: AlgES256, Key: public}); err != nil {
 		t.Fatalf("fixed ES256 vector rejected: %v", err)
 	}
@@ -205,13 +202,22 @@ func TestVerifyCardSignatureES256Vector(t *testing.T) {
 	}
 }
 
-func decodePoint(t *testing.T, encoded string) *big.Int {
+func decodeES256Point(t *testing.T, xEncoded, yEncoded string) *ecdsa.PublicKey {
 	t.Helper()
-	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	point := make([]byte, 1+32+32)
+	point[0] = 4
+	for i, encoded := range []string{xEncoded, yEncoded} {
+		raw, err := base64.RawURLEncoding.DecodeString(encoded)
+		if err != nil || len(raw) > 32 {
+			t.Fatalf("invalid ES256 coordinate: %v", err)
+		}
+		copy(point[1+i*32+32-len(raw):1+(i+1)*32], raw)
+	}
+	public, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return new(big.Int).SetBytes(raw)
+	return public
 }
 
 // TestCanonicalSigningBytesStableUnderSignature proves stripping the signature

@@ -86,7 +86,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.25.x"
+          go-version: "1.26.x"
           cache: true
 
       - name: Set up Node
@@ -108,7 +108,7 @@ jobs:
 
       - name: Scan Go vulnerabilities
         # Pin govulncheck: @latest can drift to a version requiring a newer Go
-        # toolchain than setup-go 1.25.x and fail on the runner's auto toolchain
+        # toolchain than setup-go 1.26.x and fail on the runner's auto toolchain
         # download. GOTOOLCHAIN=auto mirrors local behavior so a switch is
         # explicit, not a hidden env difference.
         env:
@@ -220,7 +220,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.25.x"
+          go-version: "1.26.x"
           cache: true
 
       - name: Set up Node
@@ -322,7 +322,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.25.x"
+          go-version: "1.26.x"
           cache: true
 
       - name: Set up Node

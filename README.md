@@ -393,7 +393,7 @@ providers, but LiteAIG remains the final governance and metering entry point.
 
 ### Prerequisites
 
-- Go 1.25+
+- Go 1.26+
 - Node.js 22+ for a fresh source checkout: Console assets are embedded into the
   Go binary and are not tracked, so build them once. The Docker build does this
   automatically.

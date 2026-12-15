@@ -357,7 +357,7 @@ Enterprise 使用同一二进制，配合 Multi-AZ PostgreSQL/Redis、≥3 AZ �
 
 ### 前置条件
 
-- Go 1.25+
+- Go 1.26+
 - Node.js 22+：Console 资源会嵌入 Go 二进制且不纳入 Git 跟踪，全新源码检出必须先
   构建 Console；Docker 构建会自动完成。
 - Docker 与 Helm 可选。

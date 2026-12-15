@@ -6,7 +6,7 @@ LiteAIG maintains small official clients for the stable public Gateway contract.
 
 | Language | Package path | Runtime target | Dependency policy | Verification |
 |---|---|---|---|---|
-| Go | `pkg/liteaig` | Go 1.25+ module consumers | Standard library only | `go test ./pkg/liteaig` |
+| Go | `pkg/liteaig` | Go 1.26+ module consumers | Standard library only | `go test ./pkg/liteaig` |
 | JavaScript / TypeScript | `packages/liteaig-js` | Node 18+ ESM with native `fetch` | No runtime dependencies | `node --test packages/liteaig-js/test.mjs`; `npm pack --dry-run --json packages/liteaig-js` |
 | Python | `packages/liteaig-python` | Python 3.10+ | Standard library only | `python -m unittest discover -s packages/liteaig-python/tests -t packages/liteaig-python`; local `pip install --no-deps` smoke |
 

@@ -212,7 +212,7 @@ func (l *OTLPLogger) Emit(ctx context.Context, value LogRecord) error {
 	}
 	record.SetTimestamp(stamp)
 	record.SetObservedTimestamp(stamp)
-	record.SetBody(otellog.StringValue(value.Message))
+	record.SetBody(attribute.StringValue(value.Message))
 	record.SetSeverity(logSeverity(value.Severity))
 	record.SetSeverityText(strings.ToUpper(value.Severity))
 	record.AddAttributes(logAttributes(value.Attributes)...)
@@ -264,10 +264,10 @@ func metricAttributes(labels map[string]string) []attribute.KeyValue {
 	return attrs
 }
 
-func logAttributes(labels map[string]string) []otellog.KeyValue {
-	attrs := make([]otellog.KeyValue, 0, len(labels))
+func logAttributes(labels map[string]string) []attribute.KeyValue {
+	attrs := make([]attribute.KeyValue, 0, len(labels))
 	for key, value := range labels {
-		attrs = append(attrs, otellog.String(key, value))
+		attrs = append(attrs, attribute.String(key, value))
 	}
 	return attrs
 }

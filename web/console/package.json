@@ -18,13 +18,13 @@
     "@hookform/resolvers": "5.2.1",
     "@tanstack/react-query": "5.85.5",
     "antd": "5.27.1",
-    "i18next": "25.4.2",
+    "i18next": "26.3.4",
     "react": "19.1.1",
     "react-dom": "19.1.1",
     "react-hook-form": "7.62.0",
     "react-i18next": "15.7.3",
-    "react-router-dom": "7.18.3",
-    "zod": "4.1.5",
+    "react-router-dom": "7.18.7",
+    "zod": "4.6.7",
     "zustand": "5.0.8"
   },
   "devDependencies": {
