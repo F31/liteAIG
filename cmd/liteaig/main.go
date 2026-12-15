@@ -37,6 +37,7 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 	modeValue := flags.String("mode", string(app.ModeAll), "runtime mode: all, gateway, or control")
 	profileValue := flags.String("profile", string(app.ProfileLite), "product profile: lite, standard, or enterprise")
 	readyAddr := flags.String("ready-addr", ":8080", "address for the readiness server")
+	autoPorts := flags.Bool("auto-ports", false, "select the next free port when a requested listen address is already in use (prints actual addresses)")
 	adminAddr := flags.String("admin-addr", "127.0.0.1:8081", "address for the Lite management plane (admin API + Console); defaults to loopback because it carries credentials")
 	gatewayAddr := flags.String("gateway-addr", ":8082", "address for the Lite data plane gateway")
 	gatewayRPM := flags.Int("gateway-rpm", 0, "max gateway requests per tenant+project per minute (default 600)")
@@ -130,6 +131,40 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 		fmt.Fprintln(stderr, "webhook-url requires --db")
 		return 2
 	}
+	var readyListener, adminListener, gatewayListener net.Listener
+	var liveListeners []net.Listener
+	defer func() {
+		for _, listener := range liveListeners {
+			_ = listener.Close()
+		}
+	}()
+	if *autoPorts {
+		var listenErr error
+		readyListener, *readyAddr, listenErr = listenFirstAvailable(*readyAddr)
+		if listenErr != nil {
+			fmt.Fprintln(stderr, "liteaig: ready-addr:", listenErr)
+			return 2
+		}
+		liveListeners = append(liveListeners, readyListener)
+		if *dbDsn != "" && (plan.Control || plan.Gateway) {
+			if plan.Control {
+				adminListener, *adminAddr, listenErr = listenFirstAvailable(*adminAddr)
+				if listenErr != nil {
+					fmt.Fprintln(stderr, "liteaig: admin-addr:", listenErr)
+					return 2
+				}
+				liveListeners = append(liveListeners, adminListener)
+			}
+			if plan.Gateway {
+				gatewayListener, *gatewayAddr, listenErr = listenFirstAvailable(*gatewayAddr)
+				if listenErr != nil {
+					fmt.Fprintln(stderr, "liteaig: gateway-addr:", listenErr)
+					return 2
+				}
+				liveListeners = append(liveListeners, gatewayListener)
+			}
+		}
+	}
 	if plan.Control && !isLoopbackAddr(*adminAddr) {
 		fmt.Fprintf(stderr, "warning: admin-addr %s is reachable off-loopback; the Console exposes credentials and the setup wizard is gated by a bootstrap token — prefer 127.0.0.1 with a reverse proxy\n", *adminAddr)
 	}
@@ -166,11 +201,7 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 		return value == nil || value.HasActiveRuntime()
 	}
 	readiness := app.NewReadinessServer(*readyAddr, lifecycle, runtimeReady)
-	go func() {
-		if serveErr := readiness.ListenAndServe(); serveErr != nil && serveErr != http.ErrServerClosed {
-			fmt.Fprintln(stderr, serveErr)
-		}
-	}()
+	go serveHTTP(readiness, readyListener, stderr)
 
 	var lite *app.Lite
 	var admin *http.Server
@@ -278,11 +309,7 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 				Handler:           lite.Handler(),
 				ReadHeaderTimeout: 5 * time.Second,
 			}
-			go func() {
-				if serveErr := admin.ListenAndServe(); serveErr != nil && serveErr != http.ErrServerClosed {
-					fmt.Fprintln(stderr, serveErr)
-				}
-			}()
+			go serveHTTP(admin, adminListener, stderr)
 		}
 		if plan.Gateway {
 			gateway = &http.Server{
@@ -290,11 +317,7 @@ func run(args []string, stdout, stderr io.Writer, signals ...<-chan struct{}) in
 				Handler:           lite.GatewayHandler(),
 				ReadHeaderTimeout: 5 * time.Second,
 			}
-			go func() {
-				if serveErr := gateway.ListenAndServe(); serveErr != nil && serveErr != http.ErrServerClosed {
-					fmt.Fprintln(stderr, serveErr)
-				}
-			}()
+			go serveHTTP(gateway, gatewayListener, stderr)
 		}
 	}
 

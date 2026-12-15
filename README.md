@@ -391,11 +391,63 @@ providers, but LiteAIG remains the final governance and metering entry point.
 
 ## Quick start
 
-### Prebuilt binaries
+### Start from a release binary
 
 GitHub Releases attach self-contained binaries for Linux, macOS, and Windows
 (`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`,
 `windows/amd64`) as `.tar.gz` / `.zip` archives with a `SHA256SUMS` file.
+
+1. Download the archive for your OS/architecture from the GitHub Release and
+   verify its checksum (`sha256sum -c SHA256SUMS` on Linux,
+   `shasum -a 256 -c SHA256SUMS` on macOS, or `Get-FileHash` in PowerShell).
+2. Extract it and start LiteAIG with a persistent SQLite database. `--db` is
+   required for the management plane and Console; `--auto-ports` selects the
+   next free ports when the defaults are busy.
+
+Linux:
+
+```bash
+tar -xzf liteaig-vX.Y.Z-linux-amd64.tar.gz
+chmod +x ./liteaig
+./liteaig --db file:./liteaig.db --auto-ports
+```
+
+macOS:
+
+```bash
+tar -xzf liteaig-vX.Y.Z-darwin-arm64.tar.gz
+xattr -d com.apple.quarantine ./liteaig 2>/dev/null || true
+./liteaig --db file:./liteaig.db --auto-ports
+```
+
+Windows (PowerShell):
+
+```powershell
+Expand-Archive .\liteaig-vX.Y.Z-windows-amd64.zip -DestinationPath .\liteaig
+cd .\liteaig
+.\liteaig.exe --db file:./liteaig.db --auto-ports
+```
+
+3. Read the startup line and open the printed `admin-addr` in a browser
+   (default `http://127.0.0.1:8081`). `gateway-addr` is the OpenAI-compatible
+   API endpoint (default `:8082`). If the log says `management=false`, you
+   started without `--db`; stop and restart with a SQLite/Postgres DSN.
+4. Stop with `Ctrl+C`. Keep `liteaig.db` and its generated
+   `liteaig.db.masterkey` sidecar together; back up both.
+
+If you prefer fixed ports instead of `--auto-ports`:
+
+```bash
+./liteaig --db file:./liteaig.db \
+  --ready-addr 127.0.0.1:18080 \
+  --admin-addr 127.0.0.1:8081 \
+  --gateway-addr 127.0.0.1:18082
+```
+
+Notes: release binaries are not OS-code-signed; macOS/Windows may show a
+security prompt. Verify `SHA256SUMS` before running. For PostgreSQL/Standard or
+Enterprise profiles set `LITEAIG_MASTER_KEY` and pass `--profile=standard` or
+`--profile=enterprise`; see `docs/DEPLOYMENT.md`.
 
 ### Prerequisites
 
@@ -422,6 +474,10 @@ export LITEAIG_MASTER_KEY="$(openssl rand -base64 32)"
   --admin-addr 127.0.0.1:8081 \
   --gateway-addr 127.0.0.1:8082
 ```
+
+If the default ports are busy, add `--auto-ports`; LiteAIG selects the next free
+ports and prints the actual `ready-addr`, `admin-addr`, and `gateway-addr`.
+Keep `--db` set when you need the Console/management plane.
 
 Open `http://127.0.0.1:8081` and complete the setup wizard. It creates the first
 tenant, provider, logical model, and virtual key.

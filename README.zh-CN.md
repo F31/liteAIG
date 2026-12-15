@@ -355,11 +355,62 @@ Enterprise 使用同一二进制，配合 Multi-AZ PostgreSQL/Redis、≥3 AZ �
 
 ## 快速开始
 
-### 预编译二进制
+### 从发布包启动
 
 GitHub Release 会提供 Linux、macOS、Windows 的自包含二进制压缩包
 （`linux/amd64`、`linux/arm64`、`darwin/amd64`、`darwin/arm64`、
 `windows/amd64`），并附带 `SHA256SUMS`。
+
+1. 从 GitHub Release 下载对应系统和架构的压缩包，并校验 `SHA256SUMS`
+   （Linux 用 `sha256sum -c SHA256SUMS`，macOS 用
+   `shasum -a 256 -c SHA256SUMS`，Windows 用 PowerShell `Get-FileHash`）。
+2. 解压后使用持久化 SQLite 数据库启动。`--db` 用于启用管理面和 Console；
+   `--auto-ports` 会在默认端口被占用时自动选择下一个空闲端口。
+
+Linux：
+
+```bash
+tar -xzf liteaig-vX.Y.Z-linux-amd64.tar.gz
+chmod +x ./liteaig
+./liteaig --db file:./liteaig.db --auto-ports
+```
+
+macOS：
+
+```bash
+tar -xzf liteaig-vX.Y.Z-darwin-arm64.tar.gz
+xattr -d com.apple.quarantine ./liteaig 2>/dev/null || true
+./liteaig --db file:./liteaig.db --auto-ports
+```
+
+Windows（PowerShell）：
+
+```powershell
+Expand-Archive .\liteaig-vX.Y.Z-windows-amd64.zip -DestinationPath .\liteaig
+cd .\liteaig
+.\liteaig.exe --db file:./liteaig.db --auto-ports
+```
+
+3. 从启动日志读取实际 `admin-addr`，浏览器打开该地址（默认
+   `http://127.0.0.1:8081`）；`gateway-addr` 是 OpenAI 兼容 API 入口
+   （默认 `:8082`）。如果日志显示 `management=false`，说明启动时没有传
+   `--db`，请停止后带 SQLite/Postgres DSN 重新启动。
+4. 使用 `Ctrl+C` 停止。请将 `liteaig.db` 与自动生成的
+   `liteaig.db.masterkey` 一起备份和迁移。
+
+如果希望固定端口而不使用 `--auto-ports`：
+
+```bash
+./liteaig --db file:./liteaig.db \
+  --ready-addr 127.0.0.1:18080 \
+  --admin-addr 127.0.0.1:8081 \
+  --gateway-addr 127.0.0.1:18082
+```
+
+说明：发布二进制没有进行操作系统代码签名，macOS/Windows 可能弹出安全提示；
+运行前请校验 `SHA256SUMS`。PostgreSQL/Standard 或 Enterprise profile 需要设置
+`LITEAIG_MASTER_KEY` 并传入 `--profile=standard` 或 `--profile=enterprise`；
+详见 `docs/DEPLOYMENT.md`。
 
 ### 前置条件
 
@@ -385,6 +436,8 @@ export LITEAIG_MASTER_KEY="$(openssl rand -base64 32)"
   --admin-addr 127.0.0.1:8081 \
   --gateway-addr 127.0.0.1:8082
 ```
+
+如果默认端口被占用，可加入 `--auto-ports`：LiteAIG 会自动选择下一个空闲端口，并打印实际的 `ready-addr`、`admin-addr`、`gateway-addr`。需要 Console/管理面时请同时保留 `--db`。
 
 打开 `http://127.0.0.1:8081`，完成 Setup Wizard。向导会创建首个 Tenant、Provider、
 Logical Model 与 Virtual Key。
