@@ -391,6 +391,12 @@ providers, but LiteAIG remains the final governance and metering entry point.
 
 ## Quick start
 
+### Prebuilt binaries
+
+GitHub Releases attach self-contained binaries for Linux, macOS, and Windows
+(`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`,
+`windows/amd64`) as `.tar.gz` / `.zip` archives with a `SHA256SUMS` file.
+
 ### Prerequisites
 
 - Go 1.26+

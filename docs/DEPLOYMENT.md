@@ -68,8 +68,9 @@ Notes that apply to both:
   kubeconform in CI).
 - `.github/dependabot.yml` opens weekly grouped PRs for Go modules, the Console
   npm tree, and GitHub Actions; the CI gates re-verify them on every PR.
-- `release.yaml` builds on a `v*` tag, pushes to GHCR, attaches an SPDX SBOM,
-  and files a GitHub Release.
+- `release.yaml` builds on a `v*` tag, pushes to GHCR, builds Linux/macOS/Windows
+  binaries, attaches an SPDX SBOM plus binary archives and `SHA256SUMS`, and
+  files a GitHub Release.
 - `deploy/helm/liteaig` for Kubernetes; `docs/A2A_TRUSTED_RELEASE.md` records the
   A2A release boundary and remaining external-runner items.
 - `deploy/alerts/default-rules.json` ships the default alert ruleset contract;

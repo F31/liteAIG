@@ -355,6 +355,12 @@ Enterprise 使用同一二进制，配合 Multi-AZ PostgreSQL/Redis、≥3 AZ �
 
 ## 快速开始
 
+### 预编译二进制
+
+GitHub Release 会提供 Linux、macOS、Windows 的自包含二进制压缩包
+（`linux/amd64`、`linux/arm64`、`darwin/amd64`、`darwin/arm64`、
+`windows/amd64`），并附带 `SHA256SUMS`。
+
 ### 前置条件
 
 - Go 1.26+

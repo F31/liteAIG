@@ -37,17 +37,21 @@ container smoke.
   `docs/DEPLOYMENT.md` match the intended release scope.
 - Before tagging, run a release dry-run from the GitHub Actions UI
   (`workflow_dispatch` on the `release` workflow with `dry_run=true`): it builds
-  the image, generates the SPDX SBOM, and uploads the SBOM as an artifact while
-  skipping GHCR push and the GitHub Release. Confirm the job succeeds.
+  the image, cross-compiles the Linux/macOS/Windows binaries, generates the SPDX
+  SBOM, and uploads the SBOM and binary archives as artifacts while skipping
+  GHCR push and the GitHub Release. Confirm the job succeeds.
 - Create an annotated tag: `git tag -a vX.Y.Z -m "LiteAIG vX.Y.Z"`.
 - Push the tag: `git push origin vX.Y.Z`.
 - The `release.yaml` workflow builds the image, pushes GHCR tags, produces an
-  SPDX SBOM, and creates the GitHub Release.
+  SPDX SBOM, builds Linux/macOS/Windows binary archives plus `SHA256SUMS`, and
+  creates the GitHub Release.
 
 ## 3. Post-Release Verification
 
 - Pull the GHCR image by immutable digest and run the same container smoke.
-- Verify the GitHub Release contains the SBOM artifact.
+- Verify the GitHub Release contains the SBOM artifact, `SHA256SUMS`, and
+  `liteaig-<version>-{linux,darwin,windows}-*` archives; spot-check
+  `sha256sum -c SHA256SUMS` for Linux/macOS assets.
 - Verify the image runs as non-root (`65532`) and persists SQLite state under
   the mounted `/data` volume.
 - For Kubernetes, render the published chart values and run
