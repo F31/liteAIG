@@ -20,11 +20,11 @@ go run ./cmd/loadbench \
 
 Add `--stream` to measure SSE streaming and `ttftP99Ms`.
 
-For benchmark-only local runs, raise the gateway limiter above the target load, for example `--gateway-rpm=60000 --gateway-burst=60000`. The Lite default is 600 RPM/burst and will intentionally produce `429 Too Many Requests` once exhausted.
+For benchmark-only local runs, raise the gateway limiter above the target load, for example `--gateway-rpm=60000`. The Lite default is 600 RPM/burst and will intentionally produce `429 Too Many Requests` once exhausted.
 
 ## Local Reference
 
-SQLite LiteAIG + loopback mock OpenAI provider, 5s duration, concurrency 8, limiter raised to 60000 RPM/burst:
+SQLite LiteAIG + loopback mock OpenAI provider, 5s duration, concurrency 8, limiter raised to 60000 RPM (burst equals RPM):
 
 | Mode | RPS | P99 | TTFT P99 | Error Rate |
 |---|---:|---:|---:|---:|
@@ -33,9 +33,11 @@ SQLite LiteAIG + loopback mock OpenAI provider, 5s duration, concurrency 8, limi
 
 Treat these as a local smoke baseline, not a Standard/Enterprise capacity claim. Capture topology, provider behavior, limiter settings, duration, concurrency, and report artifact with every release benchmark.
 
+Machine-readable reference artifacts live under `benchmarks/`: `baseline-chat.json` and `baseline-stream.json` for the SQLite Lite mock-provider run, and `baseline-standard-chat.json` / `baseline-standard-stream.json` for a Standard-profile single instance with isolated PostgreSQL + Redis coordination (10s, concurrency 8, 4096-byte prompts). Always compare candidates against a baseline captured on the same topology and host class.
+
 ## Standard-Tier Reference (real topology)
 
-Standard topology: two `mode=all` replicas sharing **Postgres + Redis coordination** (`--coordinator=redis://...`), `--gateway-rpm=60000 --gateway-burst=60000`, loopback mock provider, 20s windows, concurrency 8 per replica. Load split by hitting each replica's gateway directly. Measured on `beececd5` (Linux/amd64, containerized Postgres 17 / Redis 7 on localhost):
+Standard topology: two `mode=all` replicas sharing **Postgres + Redis coordination** (`--coordinator=redis://...`), `--gateway-rpm=60000`, loopback mock provider, 20s windows, concurrency 8 per replica. Load split by hitting each replica's gateway directly. Measured on `beececd5` (Linux/amd64, containerized Postgres 17 / Redis 7 on localhost):
 
 | Mode | Topology | RPS (per replica) | Combined RPS | P99 | TTFT P99 | Error Rate |
 |---|---|---:|---:|---:|---:|---:|

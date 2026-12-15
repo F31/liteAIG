@@ -1,0 +1,16 @@
+{
+  "mode": "chat",
+  "durationMs": 10019,
+  "concurrency": 8,
+  "prompts": 4,
+  "promptBytes": 4096,
+  "requests": 2706,
+  "errors": 0,
+  "errorRate": 0,
+  "rps": 270.0792497734528,
+  "latencyP50Ms": 26.722,
+  "latencyP95Ms": 44.746,
+  "latencyP99Ms": 55.335,
+  "latencyP999Ms": 83.27,
+  "ttftP99Ms": 0
+}
