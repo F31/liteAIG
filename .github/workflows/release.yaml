@@ -24,7 +24,110 @@ permissions:
   packages: write
 
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: liteaig_test
+          POSTGRES_USER: liteaig
+          POSTGRES_PASSWORD: liteaig_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U liteaig -d liteaig_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      LITEAIG_TEST_POSTGRES_DSN: postgres://liteaig:liteaig_test@localhost:5432/liteaig_test?sslmode=disable
+      LITEAIG_TEST_REDIS_ADDR: localhost:6379
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.25.x"
+          cache: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/console/package-lock.json
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Install Console dependencies
+        run: npm ci
+        working-directory: web/console
+
+      - name: Check Console
+        run: npm run check
+        working-directory: web/console
+
+      - name: Verify formatting
+        run: test -z "$(gofmt -l .)"
+
+      - name: Verify module files
+        run: go mod tidy && git diff --exit-code -- go.mod go.sum
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Staticcheck
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.1
+          "$(go env GOPATH)/bin/staticcheck" ./...
+
+      - name: Architecture and complexity budgets
+        run: go run ./cmd/architecture-test
+
+      - name: Guardrail benchmark baseline
+        run: go run ./cmd/benchmark --baseline tests/benchmark/baseline-report.json --out /tmp/benchmark-report.json
+
+      - name: Profile boundary matrix
+        run: |
+          go test -count=1 ./internal/app -run '^(TestParseProfile|TestValidateProfileOptions|TestLiteAdminProfileEndpoint|TestLiteProfileRejectsFederationConfigPublish|TestLiteEvidenceExportEndToEnd|TestPostgresRLSDataPlanePipeline|TestSplitModeGatewaysActivateAndSurviveControlDown|TestA2AFederationTrustEnforced|TestA2AInboundFederatedPrincipal)$'
+
+      - name: Helm chart profile tests
+        run: |
+          bash scripts/check-k8s.sh
+          go test -count=1 ./tests/kubernetes
+
+      - name: Gateway load smoke gate
+        # Fixed-topology loadbench --baseline remains a manual/nightly gate
+        # because committed baselines are host-class specific; this deterministic
+        # in-process smoke still blocks obvious throughput/latency regressions.
+        run: go test -count=1 ./internal/app -run '^TestGatewayLoadSmoke$'
+
+      - name: Test with race detector
+        run: go test -race -count=1 -timeout 600s ./...
+
+      - name: Build single binary
+        run: go build -trimpath -o /tmp/liteaig ./cmd/liteaig
+
   build-publish:
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
