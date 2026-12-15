@@ -1,0 +1,16 @@
+{
+  "mode": "stream",
+  "durationMs": 10003,
+  "concurrency": 8,
+  "prompts": 4,
+  "promptBytes": 4096,
+  "requests": 13907,
+  "errors": 0,
+  "errorRate": 0,
+  "rps": 1390.1596156250387,
+  "latencyP50Ms": 3.959,
+  "latencyP95Ms": 9.126,
+  "latencyP99Ms": 13.034,
+  "latencyP999Ms": 19.562,
+  "ttftP99Ms": 12.816
+}
