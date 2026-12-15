@@ -34,10 +34,10 @@ type ServiceAccount struct {
 func ParseServiceAccount(data []byte) (ServiceAccount, error) {
 	var account ServiceAccount
 	if err := json.Unmarshal(data, &account); err != nil {
-		return ServiceAccount{}, errors.New("Vertex credential must be a service-account JSON key")
+		return ServiceAccount{}, errors.New("vertex credential must be a service-account JSON key")
 	}
 	if account.ClientEmail == "" || account.PrivateKey == "" {
-		return ServiceAccount{}, errors.New("Vertex credential requires client_email and private_key")
+		return ServiceAccount{}, errors.New("vertex credential requires client_email and private_key")
 	}
 	if account.TokenURI == "" {
 		account.TokenURI = "https://oauth2.googleapis.com/token"
@@ -126,7 +126,7 @@ func (s *Signer) refresh(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if wire.AccessToken == "" {
-		return "", errors.New("Vertex token exchange returned no access_token")
+		return "", errors.New("vertex token exchange returned no access_token")
 	}
 	expiry := s.now().Add(time.Duration(wire.ExpiresIn) * time.Second)
 	s.mu.Lock()

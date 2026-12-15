@@ -30,9 +30,13 @@ func TestStreamCollectorRestoresMaskedPlaceholdersAcrossChunks(t *testing.T) {
 			{ID: "email", Kind: "pii", Pattern: `[a-z]+@[a-z]+\.com`, Action: "mask"},
 		}},
 	})
-	masker, err := gatewayguardrail.NewMasker(snapshot)
-	if err != nil || masker == nil {
-		t.Fatalf("NewMasker()=%v,%v", masker, err)
+	policy, err := gatewayguardrail.CompilePolicy(snapshot, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	masker := policy.NewMasker()
+	if masker == nil {
+		t.Fatal("NewMasker() returned nil")
 	}
 	const original = "mail alice@example.com now"
 	masked, _ := masker.Mask(original)
@@ -66,9 +70,13 @@ func TestStreamCollectorRestoresMaskedToolCallArguments(t *testing.T) {
 			{ID: "email", Kind: "pii", Pattern: `[a-z]+@[a-z]+\.com`, Action: "mask"},
 		}},
 	})
-	masker, err := gatewayguardrail.NewMasker(snapshot)
-	if err != nil || masker == nil {
-		t.Fatalf("NewMasker()=%v,%v", masker, err)
+	policy, err := gatewayguardrail.CompilePolicy(snapshot, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	masker := policy.NewMasker()
+	if masker == nil {
+		t.Fatal("NewMasker() returned nil")
 	}
 	const original = `{"email":"alice@example.com"}`
 	masked, _ := masker.Mask(original)

@@ -22,8 +22,9 @@ import (
 )
 
 const (
-	defaultTTL      = 5 * time.Minute
-	defaultMaxBytes = 2 << 20
+	defaultTTL        = 5 * time.Minute
+	defaultMaxBytes   = 2 << 20
+	defaultMaxBackoff = 30 * time.Minute
 )
 
 // Base is the local resource catalog the feed overlays.
@@ -32,27 +33,34 @@ type Base interface {
 }
 
 type Config struct {
-	Base     Base
-	URL      string
-	SHA256   string // optional lowercase/uppercase hex digest of the feed body
-	TTL      time.Duration
-	Client   *http.Client
-	Clock    func() time.Time
-	MaxBytes int64
-	OnError  func(error)
+	Base       Base
+	URL        string
+	SHA256     string // optional lowercase/uppercase hex digest of the feed body
+	TTL        time.Duration
+	Client     *http.Client
+	Clock      func() time.Time
+	MaxBytes   int64
+	MaxBackoff time.Duration
+	OnError    func(error)
+	// OnRefresh reports a successful external feed refresh. changed is true when
+	// the served version/digest differs from the previous cached overlay.
+	OnRefresh func(version, digest string, changed bool, duration time.Duration)
 }
 
 // Feed serves the merged catalog and refreshes it from URL after TTL expiry.
 type Feed struct {
-	config    Config
-	digest    []byte
-	ttl       time.Duration
-	maxBytes  int64
-	mu        sync.Mutex
-	refreshMu sync.Mutex
-	cached    catalog.ResourceCatalogView
-	hasCache  bool
-	fetchedAt time.Time
+	config      Config
+	digest      []byte
+	ttl         time.Duration
+	maxBytes    int64
+	mu          sync.Mutex
+	refreshMu   sync.Mutex
+	cached      catalog.ResourceCatalogView
+	hasCache    bool
+	fetchedAt   time.Time
+	nextAttempt time.Time
+	backoff     time.Duration
+	maxBackoff  time.Duration
 }
 
 func New(config Config) (*Feed, error) {
@@ -73,6 +81,9 @@ func New(config Config) (*Feed, error) {
 	if config.TTL <= 0 {
 		config.TTL = defaultTTL
 	}
+	if config.MaxBackoff < 0 {
+		return nil, errors.New("catalog feed MaxBackoff must not be negative")
+	}
 	if config.Client == nil {
 		config.Client = http.DefaultClient
 	}
@@ -83,16 +94,36 @@ func New(config Config) (*Feed, error) {
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxBytes
 	}
-	return &Feed{config: config, digest: digest, ttl: config.TTL, maxBytes: maxBytes}, nil
+	maxBackoff := config.MaxBackoff
+	if maxBackoff == 0 {
+		maxBackoff = defaultMaxBackoff
+	}
+	return &Feed{config: config, digest: digest, ttl: config.TTL, maxBytes: maxBytes, maxBackoff: maxBackoff}, nil
+}
+
+// TTL reports the configured refresh interval.
+func (f *Feed) TTL() time.Duration {
+	if f == nil || f.ttl <= 0 {
+		return defaultTTL
+	}
+	return f.ttl
+}
+
+// Warm fetches/refreshes the feed ahead of the first request. Failures fall
+// back to the cached/base catalog and are reported through Config.OnError.
+func (f *Feed) Warm(ctx context.Context) error {
+	_, err := f.Catalog(ctx)
+	return err
 }
 
 func (f *Feed) Catalog(ctx context.Context) (catalog.ResourceCatalogView, error) {
-	if value, ok := f.fresh(); ok {
+	if value, ok := f.available(); ok {
 		return value, nil
 	}
+	started := time.Now()
 	f.refreshMu.Lock()
 	defer f.refreshMu.Unlock()
-	if value, ok := f.fresh(); ok {
+	if value, ok := f.available(); ok {
 		return value, nil
 	}
 	overlay, err := f.fetch(ctx)
@@ -111,16 +142,22 @@ func (f *Feed) Catalog(ctx context.Context) (catalog.ResourceCatalogView, error)
 	}
 	merged.Version = overlay.Version
 	merged.Digest = overlay.Digest
-	merged.Source = overlapSource(f.config.URL)
+	merged.Source = feedSource(f.config.URL)
 	f.mu.Lock()
+	changed := !f.hasCache || f.cached.Version != merged.Version || f.cached.Digest != merged.Digest
 	f.cached = catalog.CloneView(merged)
 	f.hasCache = true
 	f.fetchedAt = f.config.Clock()
+	f.nextAttempt = time.Time{}
+	f.backoff = 0
 	f.mu.Unlock()
+	if f.config.OnRefresh != nil {
+		f.config.OnRefresh(merged.Version, merged.Digest, changed, time.Since(started))
+	}
 	return merged, nil
 }
 
-func overlapSource(rawURL string) string {
+func feedSource(rawURL string) string {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return rawURL
@@ -130,14 +167,17 @@ func overlapSource(rawURL string) string {
 	return parsed.String()
 }
 
-func (f *Feed) fresh() (catalog.ResourceCatalogView, bool) {
+func (f *Feed) available() (catalog.ResourceCatalogView, bool) {
 	now := f.config.Clock()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.hasCache || now.Sub(f.fetchedAt) >= f.ttl {
+	if !f.hasCache {
 		return catalog.ResourceCatalogView{}, false
 	}
-	return catalog.CloneView(f.cached), true
+	if now.Before(f.nextAttempt) || now.Sub(f.fetchedAt) < f.ttl {
+		return catalog.CloneView(f.cached), true
+	}
+	return catalog.ResourceCatalogView{}, false
 }
 
 // fallback prefers the last-known-good snapshot, then the local base catalog;
@@ -150,7 +190,17 @@ func (f *Feed) fallback(ctx context.Context, cause error) (catalog.ResourceCatal
 	f.mu.Lock()
 	if f.hasCache {
 		value := catalog.CloneView(f.cached)
-		f.fetchedAt = f.config.Clock()
+		now := f.config.Clock()
+		if f.backoff <= 0 {
+			f.backoff = f.ttl
+		} else {
+			f.backoff *= 2
+			if f.backoff > f.maxBackoff {
+				f.backoff = f.maxBackoff
+			}
+		}
+		f.fetchedAt = now
+		f.nextAttempt = now.Add(f.backoff)
 		f.mu.Unlock()
 		return value, nil
 	}

@@ -175,3 +175,28 @@ func TestStreamGuardShadowCutoff(t *testing.T) {
 	}
 	t.Fatal("shadow violation never cut the stream")
 }
+
+func TestShadowStreamGuardObservesWithoutBlockingOrBuffering(t *testing.T) {
+	sink := &sink{}
+	var observedShadow bool
+	var observedAction string
+	guard := NewStreamGuard(StreamGuardConfig{
+		Engine: streamEngine(t, []builtin.Rule{{ID: "inject", Kind: "prompt_injection", Pattern: `forbidden`, Action: "block"}}),
+		Shadow: true, Sink: sink, IDs: ids{}, Clock: clock{},
+		OnMatch:  func(shadow bool, action string) { observedShadow, observedAction = shadow, action },
+		TenantID: "tenant", ProjectID: "project", RequestID: "request", SnapshotVersion: 1,
+	})
+	released, err := guard.Write(context.Background(), "forbidden stream", true)
+	if err != nil {
+		t.Fatalf("shadow stream must not block: %v", err)
+	}
+	if released != "forbidden stream" {
+		t.Fatalf("shadow stream altered content: %q", released)
+	}
+	if sink.event.Attributes["action"] != "shadow:block" {
+		t.Fatalf("shadow match action = %q", sink.event.Attributes["action"])
+	}
+	if !observedShadow || observedAction != "block" {
+		t.Fatalf("stream observer = shadow:%v action:%q", observedShadow, observedAction)
+	}
+}

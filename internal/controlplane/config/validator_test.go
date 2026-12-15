@@ -186,6 +186,14 @@ func TestValidateGuardrailPolicy(t *testing.T) {
 	if !hasCode(Validate(badOverlap), "guardrail_policy_invalid") {
 		t.Fatal("groundedness out-of-range overlap accepted")
 	}
+
+	for _, percent := range []int{-1, 101} {
+		badCanary := validConfig()
+		badCanary.Guardrail = GuardrailPolicy{ShadowPercent: percent}
+		if !hasCode(Validate(badCanary), "guardrail_policy_invalid") {
+			t.Fatalf("shadow percent %d accepted", percent)
+		}
+	}
 }
 
 func TestValidateAgentEndpointAuthScheme(t *testing.T) {

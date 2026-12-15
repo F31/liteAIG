@@ -183,3 +183,38 @@ func TestNewChainValidatesRegistrations(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlyHookSkipsCloneAndMutatingHookIsolatesOriginal(t *testing.T) {
+	original := requestWithContent("hi")
+	var readOnlySawOriginal bool
+	chain, err := NewChain([]Registration{
+		{Name: "observer", ReadOnly: true, RequestHook: requestHookFunc(func(_ context.Context, _ Meta, request *interaction.UnifiedRequest) error {
+			readOnlySawOriginal = request == original
+			return nil
+		})},
+		{Name: "rewrite", RequestHook: requestHookFunc(func(_ context.Context, _ Meta, request *interaction.UnifiedRequest) error {
+			request.Chat.Messages[0].Content += "-edited"
+			return nil
+		})},
+		{Name: "observer-after", ReadOnly: true, RequestHook: requestHookFunc(func(_ context.Context, _ Meta, request *interaction.UnifiedRequest) error {
+			if request.Chat.Messages[0].Content != "hi-edited" {
+				t.Errorf("read-only hook saw stale payload: %q", request.Chat.Messages[0].Content)
+			}
+			return nil
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := original
+	updated, err := chain.Request(context.Background(), Meta{RequestID: "r1"}, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !readOnlySawOriginal || updated.Chat.Messages[0].Content != "hi-edited" {
+		t.Fatalf("updated = %+v, sawOriginal=%t", updated.Chat.Messages[0].Content, readOnlySawOriginal)
+	}
+	if request.Chat.Messages[0].Content != "hi" {
+		t.Fatalf("original mutated: %q", request.Chat.Messages[0].Content)
+	}
+}

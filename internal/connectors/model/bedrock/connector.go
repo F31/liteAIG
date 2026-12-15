@@ -56,7 +56,7 @@ func New(config Config, client *http.Client, secrets SecretResolver) (*Connector
 		config.BaseURL = "https://bedrock-runtime." + config.Region + ".amazonaws.com"
 	}
 	if !strings.HasPrefix(config.BaseURL, "https://") && !config.AllowInsecureHTTP {
-		return nil, errors.New("Bedrock connector requires HTTPS")
+		return nil, errors.New("bedrock connector requires HTTPS")
 	}
 	return &Connector{config: config, client: client, secrets: secrets, clock: time.Now}, nil
 }
@@ -69,7 +69,7 @@ func (c *Connector) invokePath(model string) string {
 
 func (c *Connector) Invoke(ctx context.Context, request contracts.InvocationRequest) (*contracts.InvocationResponse, error) {
 	if request.Request == nil || request.Request.Kind != interaction.RequestChat && request.Request.Kind != interaction.RequestResponses {
-		return nil, errors.New("Bedrock connector requires chat request")
+		return nil, errors.New("bedrock connector requires chat request")
 	}
 	body, err := c.encode(request.Request)
 	if err != nil {
@@ -186,10 +186,10 @@ type awsCredentialJSON struct {
 func parseCredentials(data []byte) (sigv4.Credentials, error) {
 	var credential awsCredentialJSON
 	if err := json.Unmarshal(data, &credential); err != nil {
-		return sigv4.Credentials{}, errors.New("Bedrock credential must be JSON ({access_key_id, secret_access_key, session_token})")
+		return sigv4.Credentials{}, errors.New("bedrock credential must be JSON ({access_key_id, secret_access_key, session_token})")
 	}
 	if credential.AccessKeyID == "" || credential.SecretAccessKey == "" {
-		return sigv4.Credentials{}, errors.New("Bedrock credential requires access_key_id and secret_access_key")
+		return sigv4.Credentials{}, errors.New("bedrock credential requires access_key_id and secret_access_key")
 	}
 	return sigv4.Credentials{AccessKeyID: credential.AccessKeyID, SecretAccessKey: credential.SecretAccessKey, SessionToken: credential.SessionToken}, nil
 }

@@ -6,8 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
-	"sync"
+	"strings"
 
 	guardraildomain "github.com/F31/liteAIG/internal/guardrail"
 	"github.com/F31/liteAIG/internal/guardrail/builtin"
@@ -18,12 +17,11 @@ import (
 	kernelerrors "github.com/F31/liteAIG/internal/kernel/errors"
 	"github.com/F31/liteAIG/internal/kernel/interaction"
 	"github.com/F31/liteAIG/internal/kernel/pipeline"
-	"github.com/F31/liteAIG/internal/kernel/runtime"
 	"github.com/F31/liteAIG/internal/tenancy"
 )
 
 type Handler struct {
-	Engine         *builtin.Engine
+	Policy         *Policy
 	Output         bool
 	Sink           contracts.EventSink
 	IDs            contracts.IDGenerator
@@ -37,102 +35,36 @@ type Handler struct {
 	// Masker is the per-request reversible masking state. Input applies
 	// placeholders; output restores originals before other output checks.
 	Masker *Masker
+	// OnMatch reports one rule match for metrics/observability. shadow is true
+	// when the match was observed but not enforced.
+	OnMatch func(shadow bool, action string)
 }
 
-// engineCache memoizes compiled engines per (tenant, snapshot version, rule
-// fingerprint). Engines are immutable after New, so sharing them across
-// requests is safe; this avoids re-compiling regexes on every request.
-var engineCache = newEngineCache(32)
-
-type compiledEngineCache struct {
-	mu    sync.Mutex
-	limit int
-	items map[string]*builtin.Engine
-}
-
-func newEngineCache(limit int) *compiledEngineCache {
-	return &compiledEngineCache{limit: limit, items: map[string]*builtin.Engine{}}
-}
-
-func (c *compiledEngineCache) get(key string) (*builtin.Engine, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	engine, ok := c.items[key]
-	return engine, ok
-}
-
-func (c *compiledEngineCache) put(key string, engine *builtin.Engine) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.items) >= c.limit {
-		// Publish/rollback events are rare; a whole-cache clear is the
-		// cheapest bounded eviction.
-		c.items = map[string]*builtin.Engine{}
+func (h Handler) policyFor(request *kernel.RequestContext) (*Policy, error) {
+	if h.Policy != nil {
+		return h.Policy, nil
 	}
-	c.items[key] = engine
-}
-
-func engineCacheKey(snapshot *runtime.TenantRuntimeSnapshot, policy runtime.GuardrailPolicy) string {
-	fingerprint := sha256.Sum256([]byte(fmt.Sprintf("%d|%d|%d", snapshot.Version, policy.SecurityEpoch, len(policy.Rules))))
-	for _, rule := range policy.Rules {
-		fingerprint = sha256.Sum256(append(fingerprint[:], rule.ID+rule.Kind+rule.Pattern+rule.Action+rule.Replacement...))
-	}
-	return snapshot.TenantID + ":" + hex.EncodeToString(fingerprint[:])
-}
-
-// engineFor builds the engine from the captured snapshot policy when the
-// snapshot has a configured guardrail policy (Mode set), otherwise falls back
-// to the fixed engine.
-func (h Handler) engineFor(request *kernel.RequestContext) (*builtin.Engine, error) {
 	if request != nil && request.Snapshot != nil {
-		return CompileEngine(request.Snapshot, h.Engine)
+		return CompilePolicy(request.Snapshot, nil)
 	}
-	if h.Engine == nil {
-		return nil, errors.New("guardrail handler is not configured")
-	}
-	return h.Engine, nil
-}
-
-// CompileEngine builds the snapshot-configured guardrail engine (cached by
-// policy fingerprint), falling back to fallback when the snapshot carries no
-// guardrail mode. It is shared by the fixed output checkpoints and the
-// streaming three-tier wiring.
-func CompileEngine(snapshot *runtime.TenantRuntimeSnapshot, fallback *builtin.Engine) (*builtin.Engine, error) {
-	if snapshot != nil {
-		policy := snapshot.GuardrailPolicy()
-		if policy.Mode != "" {
-			key := engineCacheKey(snapshot, policy)
-			if cached, ok := engineCache.get(key); ok {
-				return cached, nil
-			}
-			rules := make([]builtin.Rule, 0, len(policy.Rules))
-			for _, rule := range policy.Rules {
-				rules = append(rules, builtin.Rule{ID: rule.ID, Kind: rule.Kind, Pattern: rule.Pattern, Action: rule.Action, Replacement: rule.Replacement})
-			}
-			engine, err := builtin.New(builtin.Policy{Version: snapshot.Version, Rules: rules})
-			if err != nil {
-				return nil, err
-			}
-			engineCache.put(key, engine)
-			return engine, nil
-		}
-	}
-	if fallback == nil {
-		return nil, errors.New("guardrail engine is not configured")
-	}
-	return fallback, nil
+	return nil, errors.New("guardrail handler is not configured")
 }
 
 func (h Handler) Handle(ctx context.Context, request *kernel.RequestContext) (pipeline.Directive, error) {
 	if request == nil {
 		return pipeline.Continue, errors.New("guardrail handler is not configured")
 	}
-	engine, err := h.engineFor(request)
+	policy, err := h.policyFor(request)
 	if err != nil {
 		return pipeline.Continue, err
 	}
+	engine := policy.Engine()
+	if engine == nil {
+		return pipeline.Continue, errors.New("guardrail engine is not configured")
+	}
+	shadow := policy.Shadow()
 	if h.Output {
-		if h.Masker != nil && request.Response != nil {
+		if h.Masker != nil && !shadow && request.Response != nil {
 			if request.Response.ToolResult != nil {
 				request.Response.ToolResult.Content = h.Masker.Restore(request.Response.ToolResult.Content)
 			}
@@ -145,10 +77,10 @@ func (h Handler) Handle(ctx context.Context, request *kernel.RequestContext) (pi
 			}
 		}
 		if request.Response != nil && request.Response.ToolResult != nil {
-			result := engine.Evaluate(request.Response.ToolResult.Content)
+			result := h.evaluate(engine, request.Response.ToolResult.Content, shadow)
 			request.Response.ToolResult.Content = result.Content
 			request.Response.ToolResult.Provenance = interaction.Provenance{Source: "tool_result", Trusted: false}
-			if err := h.handleMatches(ctx, request, result); err != nil {
+			if err := h.handleMatches(ctx, request, result, shadow); err != nil {
 				return pipeline.Continue, err
 			}
 		}
@@ -156,9 +88,9 @@ func (h Handler) Handle(ctx context.Context, request *kernel.RequestContext) (pi
 			return pipeline.Continue, nil
 		}
 		for i := range request.Response.Choices {
-			result := engine.Evaluate(request.Response.Choices[i].Message.Content)
+			result := h.evaluate(engine, request.Response.Choices[i].Message.Content, shadow)
 			request.Response.Choices[i].Message.Content = result.Content
-			if err := h.handleMatches(ctx, request, result); err != nil {
+			if err := h.handleMatches(ctx, request, result, shadow); err != nil {
 				return pipeline.Continue, err
 			}
 			// Tool Call Guard: model-generated arguments are untrusted. A
@@ -168,39 +100,41 @@ func (h Handler) Handle(ctx context.Context, request *kernel.RequestContext) (pi
 				if call.Function.Arguments == "" {
 					continue
 				}
-				if result := engine.Evaluate(call.Function.Arguments); len(result.Matches) > 0 {
-					if err := h.handleMatches(ctx, request, result); err != nil {
+				if result := h.evaluate(engine, call.Function.Arguments, shadow); len(result.Matches) > 0 {
+					if err := h.handleMatches(ctx, request, result, shadow); err != nil {
 						return pipeline.Continue, err
 					}
-					return pipeline.Continue, &kernelerrors.Error{Code: "OUTPUT_GUARDRAIL_BLOCKED", Message: "tool call arguments blocked by policy", RequestID: request.RequestID}
+					if !shadow {
+						return pipeline.Continue, &kernelerrors.Error{Code: "OUTPUT_GUARDRAIL_BLOCKED", Message: "tool call arguments blocked by policy", RequestID: request.RequestID}
+					}
 				}
 			}
 		}
-		if err := h.checkpointAdvanced(ctx, request); err != nil {
+		if err := h.checkpointAdvanced(ctx, request, shadow); err != nil {
 			return pipeline.Continue, err
 		}
 		return pipeline.Continue, nil
 	}
 	if request.Request != nil && request.Request.Tool != nil && request.Request.Tool.Result != "" {
-		result := engine.Evaluate(request.Request.Tool.Result)
+		result := h.evaluate(engine, request.Request.Tool.Result, shadow)
 		request.Request.Tool.Result = result.Content
 		request.Request.Tool.Provenance = interaction.Provenance{Source: "tool_result", Trusted: false}
-		if err := h.handleMatches(ctx, request, result); err != nil {
+		if err := h.handleMatches(ctx, request, result, shadow); err != nil {
 			return pipeline.Continue, err
 		}
-		if maskM, err := h.maskText(ctx, request, request.Request.Tool.Result); err != nil {
+		if maskM, err := h.maskText(ctx, request, request.Request.Tool.Result, shadow); err != nil {
 			return pipeline.Continue, err
 		} else {
 			request.Request.Tool.Result = maskM
 		}
 	}
 	if request.Request != nil && request.Request.File != nil && request.Request.File.Operation == "upload" && len(request.Request.File.Data) > 0 {
-		result := engine.Evaluate(string(request.Request.File.Data))
+		result := h.evaluate(engine, string(request.Request.File.Data), shadow)
 		request.Request.File.Data = []byte(result.Content)
-		if err := h.handleMatches(ctx, request, result); err != nil {
+		if err := h.handleMatches(ctx, request, result, shadow); err != nil {
 			return pipeline.Continue, err
 		}
-		if maskM, err := h.maskText(ctx, request, string(request.Request.File.Data)); err != nil {
+		if maskM, err := h.maskText(ctx, request, string(request.Request.File.Data), shadow); err != nil {
 			return pipeline.Continue, err
 		} else {
 			request.Request.File.Data = []byte(maskM)
@@ -210,12 +144,12 @@ func (h Handler) Handle(ctx context.Context, request *kernel.RequestContext) (pi
 		return pipeline.Continue, nil
 	}
 	for i := range request.Request.Chat.Messages {
-		result := engine.Evaluate(request.Request.Chat.Messages[i].Content)
+		result := h.evaluate(engine, request.Request.Chat.Messages[i].Content, shadow)
 		request.Request.Chat.Messages[i].Content = result.Content
-		if err := h.handleMatches(ctx, request, result); err != nil {
+		if err := h.handleMatches(ctx, request, result, shadow); err != nil {
 			return pipeline.Continue, err
 		}
-		if maskM, err := h.maskText(ctx, request, request.Request.Chat.Messages[i].Content); err != nil {
+		if maskM, err := h.maskText(ctx, request, request.Request.Chat.Messages[i].Content, shadow); err != nil {
 			return pipeline.Continue, err
 		} else {
 			request.Request.Chat.Messages[i].Content = maskM
@@ -228,13 +162,15 @@ func (h Handler) Handle(ctx context.Context, request *kernel.RequestContext) (pi
 			if call.Function.Arguments == "" {
 				continue
 			}
-			if result := engine.Evaluate(call.Function.Arguments); len(result.Matches) > 0 {
-				if err := h.handleMatches(ctx, request, result); err != nil {
+			if result := h.evaluate(engine, call.Function.Arguments, shadow); len(result.Matches) > 0 {
+				if err := h.handleMatches(ctx, request, result, shadow); err != nil {
 					return pipeline.Continue, err
 				}
-				return pipeline.Continue, &kernelerrors.Error{Code: "GUARDRAIL_BLOCKED", Message: "tool call arguments blocked by policy", RequestID: request.RequestID}
+				if !shadow {
+					return pipeline.Continue, &kernelerrors.Error{Code: "GUARDRAIL_BLOCKED", Message: "tool call arguments blocked by policy", RequestID: request.RequestID}
+				}
 			}
-			if maskM, err := h.maskText(ctx, request, call.Function.Arguments); err != nil {
+			if maskM, err := h.maskText(ctx, request, call.Function.Arguments, shadow); err != nil {
 				return pipeline.Continue, err
 			} else {
 				call.Function.Arguments = maskM
@@ -246,21 +182,44 @@ func (h Handler) Handle(ctx context.Context, request *kernel.RequestContext) (pi
 
 // maskText replaces mask-rule matches with placeholders and records match
 // metadata without the original values.
-func (h Handler) maskText(ctx context.Context, request *kernel.RequestContext, content string) (string, error) {
+func (h Handler) maskText(ctx context.Context, request *kernel.RequestContext, content string, shadow bool) (string, error) {
 	if h.Masker == nil || content == "" {
 		return content, nil
 	}
 	masked, matches := h.Masker.Mask(content)
-	if len(matches) == 0 {
-		return masked, nil
+	if shadow {
+		for i := range matches {
+			matches[i].Action = "shadow:" + matches[i].Action
+		}
 	}
-	if err := h.handleMatches(ctx, request, builtin.Result{Content: masked, Matches: matches}); err != nil {
-		return "", err
+	if len(matches) > 0 {
+		if err := h.handleMatches(ctx, request, builtin.Result{Content: masked, Matches: matches}, shadow); err != nil {
+			return "", err
+		}
+	}
+	if shadow {
+		return content, nil
 	}
 	return masked, nil
 }
-func (h Handler) handleMatches(ctx context.Context, request *kernel.RequestContext, result builtin.Result) error {
+
+func (h Handler) evaluate(engine *builtin.Engine, content string, shadow bool) builtin.Result {
+	result := engine.Evaluate(content)
+	if !shadow {
+		return result
+	}
+	result.Content = content
+	result.Blocked = false
+	for i := range result.Matches {
+		result.Matches[i].Action = "shadow:" + result.Matches[i].Action
+	}
+	return result
+}
+func (h Handler) handleMatches(ctx context.Context, request *kernel.RequestContext, result builtin.Result, shadow bool) error {
 	for _, match := range result.Matches {
+		if h.OnMatch != nil {
+			h.OnMatch(shadow, strings.TrimPrefix(match.Action, "shadow:"))
+		}
 		if h.IDs != nil && h.Clock != nil && (h.Sink != nil || h.SecurityEvents != nil) {
 			id, _ := h.IDs.New()
 			now := h.Clock.Now()
@@ -283,7 +242,7 @@ func (h Handler) handleMatches(ctx context.Context, request *kernel.RequestConte
 // checkpointAdvanced runs the optional Groundedness and LLM-as-Judge checkpoints
 // on the combined response content and applies the configured action. Evidence
 // is redacted (content hash + reason), never raw response bodies.
-func (h Handler) checkpointAdvanced(ctx context.Context, request *kernel.RequestContext) error {
+func (h Handler) checkpointAdvanced(ctx context.Context, request *kernel.RequestContext, shadow bool) error {
 	if h.Groundedness == nil && h.Judge == nil || request == nil || request.Response == nil {
 		return nil
 	}
@@ -313,14 +272,24 @@ func (h Handler) checkpointAdvanced(ctx context.Context, request *kernel.Request
 	}
 	hash := sha256.Sum256([]byte(combined))
 	contentHash := hex.EncodeToString(hash[:])
-	if h.Action == "block" {
+	action := h.Action
+	if h.OnMatch != nil {
+		metricAction := h.Action
+		if metricAction == "" {
+			metricAction = "advanced"
+		}
+		h.OnMatch(shadow, metricAction)
+	}
+	if shadow {
+		action = "shadow:" + action
+	} else if h.Action == "block" {
 		return &kernelerrors.Error{Code: "OUTPUT_GUARDRAIL_BLOCKED", Message: "output failed advanced guardrail", RequestID: request.RequestID}
 	}
 	if h.IDs != nil && h.Clock != nil && (h.Sink != nil || h.SecurityEvents != nil) {
 		id, _ := h.IDs.New()
 		now := h.Clock.Now()
 		if h.SecurityEvents != nil {
-			_ = h.SecurityEvents.Create(ctx, tenancy.TenantScope{TenantID: request.Interaction.TenantID}, guardraildomain.SecurityEvent{ID: id, TenantID: request.Interaction.TenantID, ProjectID: request.Interaction.ProjectID, RequestID: request.RequestID, PolicyID: "advanced", RuleID: failed, Action: h.Action, ContentHash: contentHash, SnapshotVersion: request.SnapshotVersion(), OccurredAt: now})
+			_ = h.SecurityEvents.Create(ctx, tenancy.TenantScope{TenantID: request.Interaction.TenantID}, guardraildomain.SecurityEvent{ID: id, TenantID: request.Interaction.TenantID, ProjectID: request.Interaction.ProjectID, RequestID: request.RequestID, PolicyID: "advanced", RuleID: failed, Action: action, ContentHash: contentHash, SnapshotVersion: request.SnapshotVersion(), OccurredAt: now})
 		}
 	}
 	return nil

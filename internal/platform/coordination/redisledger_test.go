@@ -2,7 +2,6 @@ package coordination
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
@@ -11,15 +10,7 @@ import (
 
 func newRedisLedger(t *testing.T, tenantID string) (*redis.Client, *RedisBudgetLedger) {
 	t.Helper()
-	addr := os.Getenv("LITEAIG_TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("LITEAIG_TEST_REDIS_ADDR is not configured")
-	}
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
-	if err := client.FlushDB(context.Background()).Err(); err != nil {
-		t.Fatal(err)
-	}
+	client := testRedisClient(t)
 	now := time.Unix(1, 0)
 	clock := func() time.Time { return now }
 	return client, NewRedisBudgetLedger(client, clock, time.Hour)

@@ -30,6 +30,7 @@ type SemanticHandler struct {
 	Exact     cache.Store
 	Embedder  Embedder
 	Threshold float64
+	Timeout   time.Duration
 	Metrics   cache.Metrics
 	// SecurityBlocked reports whether a request was blocked by a security
 	// policy; such requests are never served from or written to the cache.
@@ -45,6 +46,11 @@ func (h SemanticHandler) threshold() float64 {
 
 // Handle performs semantic lookup when the request is cacheable.
 func (h SemanticHandler) Handle(ctx context.Context, request *kernel.RequestContext) (pipeline.Directive, error) {
+	if h.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, h.Timeout)
+		defer cancel()
+	}
 	if h.Store == nil || h.Exact == nil || h.Embedder == nil || request == nil || request.Snapshot == nil || request.Request == nil {
 		return pipeline.Continue, nil
 	}
@@ -55,8 +61,14 @@ func (h SemanticHandler) Handle(ctx context.Context, request *kernel.RequestCont
 	if h.SecurityBlocked != nil && h.SecurityBlocked(request) {
 		return pipeline.Continue, nil
 	}
-	key := Key(request, policy)
-	raw, _ := json.Marshal(request.Request)
+	key := request.CacheKey
+	if key == "" {
+		key = Key(request, policy)
+	}
+	raw := request.CacheNormalizedRequest
+	if len(raw) == 0 {
+		raw, _ = json.Marshal(request.Request)
+	}
 	vector, err := h.Embedder.Embed(ctx, request.Request.Model+"\x00"+string(raw), 0)
 	if err != nil || len(vector) == 0 {
 		return pipeline.Continue, nil

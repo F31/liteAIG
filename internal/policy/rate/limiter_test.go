@@ -17,8 +17,10 @@ func TestScopedLimiterAndRefill(t *testing.T) {
 	clock := &clock{now: time.Unix(1, 0)}
 	limiter := New(clock)
 	policy := Policy{RequestsPerMinute: 60, Burst: 2}
-	if !limiter.Allow("a", "p", policy).Allowed || !limiter.Allow("a", "p", policy).Allowed {
-		t.Fatal("initial burst denied")
+	first := limiter.Allow("a", "p", policy)
+	second := limiter.Allow("a", "p", policy)
+	if !first.Allowed || !second.Allowed {
+		t.Fatalf("initial burst denied: first=%+v second=%+v", first, second)
 	}
 	denied := limiter.Allow("a", "p", policy)
 	if denied.Allowed || denied.RetryAfter <= 0 {

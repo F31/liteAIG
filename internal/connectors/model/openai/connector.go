@@ -114,7 +114,7 @@ func (c *Connector) Stream(ctx context.Context, request contracts.InvocationRequ
 		return err
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		if _, overridden := streamRequest.Parameters["stream_options"]; !overridden && retryableStreamOptionsRejection(response) {
+		if _, overridden := streamRequest.Parameters["stream_options"]; !overridden && protocol.RejectsStreamOptions(response) {
 			retryBody, encodeErr := protocol.EncodeChatWithStreamUsage(&streamRequest, false)
 			if encodeErr != nil {
 				return encodeErr
@@ -300,7 +300,7 @@ func (c *Connector) do(ctx context.Context, method, path string, body []byte, co
 	// Streaming responses can legitimately outlive RequestTimeout; the
 	// executor's first-token and idle timers bound them instead.
 	callCtx := ctx
-	cancel := context.CancelFunc(func() {})
+	var cancel context.CancelFunc
 	if stream {
 		callCtx, cancel = context.WithCancel(ctx)
 	} else {
@@ -330,26 +330,6 @@ func (c *Connector) do(ctx context.Context, method, path string, body []byte, co
 	}
 	response.Body = &cancelBody{ReadCloser: response.Body, cancel: cancel}
 	return response, nil
-}
-
-// retryableStreamOptionsRejection detects relays that reject the gateway's
-// automatic stream_options.include_usage field. It preserves the body for
-// normal status classification when the response is unrelated.
-func retryableStreamOptionsRejection(response *http.Response) bool {
-	if response == nil || (response.StatusCode != http.StatusBadRequest && response.StatusCode != http.StatusUnprocessableEntity) {
-		return false
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, 4096))
-	_ = response.Body.Close()
-	if err != nil {
-		return false
-	}
-	lower := strings.ToLower(string(body))
-	retry := strings.Contains(lower, "stream_options") || strings.Contains(lower, "include_usage")
-	if !retry {
-		response.Body = io.NopCloser(bytes.NewReader(body))
-	}
-	return retry
 }
 
 func (c *Connector) statusError(response *http.Response) error {

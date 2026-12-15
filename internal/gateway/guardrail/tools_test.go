@@ -21,7 +21,7 @@ func toolEngine(t *testing.T, action string) *builtin.Engine {
 
 func TestOutputToolCallArgumentsBlock(t *testing.T) {
 	store := &securityStore{}
-	handler := Handler{Engine: toolEngine(t, "block"), Output: true, SecurityEvents: store, IDs: ids{}, Clock: clock{}}
+	handler := Handler{Policy: NewPolicyFromEngine(toolEngine(t, "block")), Output: true, SecurityEvents: store, IDs: ids{}, Clock: clock{}}
 	request := &kernel.RequestContext{
 		RequestID:   "r",
 		Interaction: &interaction.Context{TenantID: "t", ProjectID: "p"},
@@ -42,7 +42,7 @@ func TestOutputToolCallArgumentsBlock(t *testing.T) {
 
 func TestOutputToolCallArgumentsRedactEscalatesToBlock(t *testing.T) {
 	store := &securityStore{}
-	handler := Handler{Engine: toolEngine(t, "redact"), Output: true, SecurityEvents: store, IDs: ids{}, Clock: clock{}}
+	handler := Handler{Policy: NewPolicyFromEngine(toolEngine(t, "redact")), Output: true, SecurityEvents: store, IDs: ids{}, Clock: clock{}}
 	arguments := `{"ssn":"123-45-6789"}`
 	request := &kernel.RequestContext{
 		RequestID:   "r",
@@ -66,7 +66,7 @@ func TestOutputToolCallArgumentsRedactEscalatesToBlock(t *testing.T) {
 
 func TestInputHistoryToolCallArgumentsBlock(t *testing.T) {
 	store := &securityStore{}
-	handler := Handler{Engine: toolEngine(t, "block"), SecurityEvents: store, IDs: ids{}, Clock: clock{}}
+	handler := Handler{Policy: NewPolicyFromEngine(toolEngine(t, "block")), SecurityEvents: store, IDs: ids{}, Clock: clock{}}
 	request := &kernel.RequestContext{
 		RequestID:   "r",
 		Interaction: &interaction.Context{TenantID: "t", ProjectID: "p"},
@@ -82,7 +82,7 @@ func TestInputHistoryToolCallArgumentsBlock(t *testing.T) {
 
 func TestToolResultHistoryStillScanned(t *testing.T) {
 	store := &securityStore{}
-	handler := Handler{Engine: toolEngine(t, "block"), SecurityEvents: store, IDs: ids{}, Clock: clock{}}
+	handler := Handler{Policy: NewPolicyFromEngine(toolEngine(t, "block")), SecurityEvents: store, IDs: ids{}, Clock: clock{}}
 	request := &kernel.RequestContext{
 		RequestID:   "r",
 		Interaction: &interaction.Context{TenantID: "t", ProjectID: "p"},
@@ -96,7 +96,7 @@ func TestToolResultHistoryStillScanned(t *testing.T) {
 }
 
 func TestCleanToolCallsPass(t *testing.T) {
-	handler := Handler{Engine: toolEngine(t, "block"), Output: true, SecurityEvents: &securityStore{}, IDs: ids{}, Clock: clock{}}
+	handler := Handler{Policy: NewPolicyFromEngine(toolEngine(t, "block")), Output: true, SecurityEvents: &securityStore{}, IDs: ids{}, Clock: clock{}}
 	request := &kernel.RequestContext{RequestID: "r", Interaction: &interaction.Context{TenantID: "t", ProjectID: "p"}, Response: &interaction.UnifiedResponse{Choices: []interaction.Choice{{Index: 0, Message: interaction.Message{Role: "assistant", Content: "calling", ToolCalls: []interaction.ToolCall{{ID: "call_1", Function: interaction.ToolCallFunction{Name: "pay", Arguments: `{"amount":5}`}}}}}}}}
 	if _, err := handler.Handle(context.Background(), request); err != nil {
 		t.Fatalf("clean tool call must pass: %v", err)

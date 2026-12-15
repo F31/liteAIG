@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,7 +41,7 @@ func TestRouteHealthTracksCircuitState(t *testing.T) {
 		breaker.Record("fast", "credential", false)
 	}
 
-	health := p.routeHealth(context.Background(), snapshot)
+	health := p.routeHealth(snapshot)
 	if !health["cheap"] {
 		t.Fatal("cheap must stay healthy")
 	}
@@ -76,10 +77,10 @@ func TestRoutingMetricsFeedBackIntoPlan(t *testing.T) {
 	p := &litePipeline{metrics: newRoutingMetrics(systemClock{}), clock: systemClock{}}
 
 	// Feed cost observations: cheap is cheaper, fast is pricier.
-	p.metrics.observe("cheap", 100, 0.01, 0, true)
-	p.metrics.observe("fast", 10, 0.50, 0, true)
+	p.metrics.observe("tenant", "cheap", 100, 0.01, 0, true)
+	p.metrics.observe("tenant", "fast", 10, 0.50, 0, true)
 
-	metrics := p.metrics.snapshot(p.clock.Now())
+	metrics := p.metrics.snapshot("tenant", p.clock.Now())
 	plan, err := (&routing.Planner{}).Plan(routing.Input{
 		Snapshot: snapshot, LogicalModel: "default-chat", ProjectID: "project",
 		RequestID: "r1", RequiredCapabilities: []string{"chat"},
@@ -105,8 +106,8 @@ func TestConversationAffinitySticksAcrossTurns(t *testing.T) {
 		clock:    clock,
 		affinity: routing.NewAffinityCache(time.Minute, clock.Now),
 	}
-	p.metrics.observe("cheap", 100, 0.10, 0, true)
-	p.metrics.observe("fast", 10, 0.01, 0, true)
+	p.metrics.observe("tenant", "cheap", 100, 0.10, 0, true)
+	p.metrics.observe("tenant", "fast", 10, 0.01, 0, true)
 	newRequest := func(session string) *kernel.RequestContext {
 		return &kernel.RequestContext{
 			Request:     &interaction.UnifiedRequest{Model: "default-chat"},
@@ -161,27 +162,84 @@ func TestSimulatorMatchesProductionWithHealthAndMetrics(t *testing.T) {
 	}
 }
 
-// TestRouteHealthFallsBackToProbe verifies cold deployments (no observations
-// yet) consult the upstream provider probe; a failing probe marks the
-// deployment unhealthy.
-func TestRouteHealthFallsBackToProbe(t *testing.T) {
+// TestRouteHealthProbesOffRequestPath verifies provider probes are served from
+// cache and refreshed asynchronously: routeHealth never blocks, shared provider
+// credentials trigger one refresh, and recent observations take precedence.
+func TestRouteHealthProbesOffRequestPath(t *testing.T) {
 	snapshot := routeTestSnapshot()
-	probe := func(_ context.Context, _, _, _ string) (bool, string) {
-		return false, "unreachable"
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	probe := func(ctx context.Context, _, _, _ string) (bool, string) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		select {
+		case <-release:
+			return false, "unreachable"
+		case <-ctx.Done():
+			return false, "timeout"
+		}
 	}
-	p := &litePipeline{clock: systemClock{}, metrics: newRoutingMetrics(systemClock{}), probeFn: probe}
-	health := p.routeHealth(context.Background(), snapshot)
-	if health["cheap"] || health["fast"] {
-		t.Fatalf("cold deployments with a failing probe must be unhealthy: %+v", health)
+	clock := systemClock{}
+	p := &litePipeline{
+		clock:   clock,
+		metrics: newRoutingMetrics(clock),
+		probe:   newProviderHealthProbe(probe, clock.Now, time.Minute),
 	}
+	done := make(chan map[string]bool, 1)
+	go func() { done <- p.routeHealth(snapshot) }()
+	select {
+	case health := <-done:
+		if !health["cheap"] || !health["fast"] {
+			t.Fatalf("cold cache should be optimistically healthy while probe runs: %+v", health)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("routeHealth blocked on provider probe")
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("background probe did not start")
+	}
+	close(release)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		health := p.routeHealth(snapshot)
+		if !health["cheap"] && !health["fast"] {
+			if calls.Load() != 1 {
+				t.Fatalf("probe called %d times, want one shared refresh", calls.Load())
+			}
+			// With observations present, the probe is bypassed and the window rules.
+			p.metrics.observe("tenant", "cheap", 10, 0.01, 0, true)
+			health = p.routeHealth(snapshot)
+			if !health["cheap"] {
+				t.Fatal("cheap with recent success must be healthy despite a failing probe")
+			}
+			if health["fast"] {
+				t.Fatal("fast (cold, failing probe) must stay unhealthy")
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("background probe result was not reflected in routing health")
+}
 
-	// With observations present, the probe is bypassed and the window rules.
-	p.metrics.observe("cheap", 10, 0.01, 0, true)
-	health = p.routeHealth(context.Background(), snapshot)
-	if !health["cheap"] {
-		t.Fatal("cheap with recent success must be healthy despite a failing probe")
-	}
-	if health["fast"] {
-		t.Fatal("fast (cold, failing probe) must stay unhealthy")
+type recordingHealthProbe struct {
+	calls int
+}
+
+func (r *recordingHealthProbe) Healthy(runtime.Provider, runtime.Credential) bool {
+	r.calls++
+	return true
+}
+
+func TestWarmHealthProbesEnabledDeployments(t *testing.T) {
+	probe := &recordingHealthProbe{}
+	p := &litePipeline{probe: probe}
+	p.warmHealth([]*runtime.TenantRuntimeSnapshot{routeTestSnapshot()})
+	if probe.calls != 2 {
+		t.Fatalf("warm probes = %d, want 2 enabled deployments", probe.calls)
 	}
 }

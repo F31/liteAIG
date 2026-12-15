@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
+	"strings"
 
 	guardraildomain "github.com/F31/liteAIG/internal/guardrail"
 	"github.com/F31/liteAIG/internal/guardrail/builtin"
@@ -32,6 +33,9 @@ type StreamGuardConfig struct {
 	ProjectID       string
 	RequestID       string
 	SnapshotVersion int64
+	// Shadow observes matches without blocking, redacting or buffering text.
+	Shadow  bool
+	OnMatch func(shadow bool, action string)
 	// ExternalFailMode controls Layer 3 provider outages. Empty defaults to
 	// fail_open; fail_closed cuts the stream when the provider is unavailable.
 	ExternalFailMode guardraildomain.ExternalFailMode
@@ -58,7 +62,7 @@ func NewStreamGuard(cfg StreamGuardConfig) *StreamGuard {
 		buffered: guardraildomain.NewBufferedStreamGuard(cfg.Engine, cfg.BufferTokens),
 		cfg:      cfg,
 	}
-	if cfg.External != nil {
+	if cfg.External != nil && !cfg.Shadow {
 		guard.shadow = guardraildomain.NewShadowGuard(cfg.External, cfg.ExternalFailMode, guard.reportRetroactive)
 	}
 	return guard
@@ -72,6 +76,13 @@ func NewStreamGuard(cfg StreamGuardConfig) *StreamGuard {
 func (g *StreamGuard) Write(ctx context.Context, delta string, final bool) (string, error) {
 	if g == nil || g.stopped {
 		return "", &guardraildomain.BlockError{Message: "stream stopped"}
+	}
+	if g.cfg.Shadow {
+		if delta != "" {
+			result := g.inline.Evaluate(delta)
+			g.emitShadowMatches(ctx, result)
+		}
+		return delta, nil
 	}
 	// Layer 3: a late violation already cut the stream.
 	if g.shadow != nil && !g.shadow.Allow() {
@@ -148,10 +159,23 @@ func (g *StreamGuard) reportRetroactive(retroactive bool) {
 	})
 }
 
+func (g *StreamGuard) emitShadowMatches(ctx context.Context, result builtin.Result) {
+	if len(result.Matches) == 0 {
+		return
+	}
+	for i := range result.Matches {
+		result.Matches[i].Action = "shadow:" + result.Matches[i].Action
+	}
+	g.emitMatches(ctx, result)
+}
+
 // emitMatches records Layer 1/2 matches through the configured security event
 // store and event sink.
 func (g *StreamGuard) emitMatches(ctx context.Context, result builtin.Result) {
 	for _, match := range result.Matches {
+		if g.cfg.OnMatch != nil {
+			g.cfg.OnMatch(g.cfg.Shadow, strings.TrimPrefix(match.Action, "shadow:"))
+		}
 		g.emit(ctx, match.RuleID, "guardrail.match", map[string]string{
 			"rule_id": match.RuleID, "action": match.Action, "content_hash": match.ContentHash,
 		})

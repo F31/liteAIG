@@ -20,10 +20,19 @@ func maskSnapshot() *runtime.TenantRuntimeSnapshot {
 	})
 }
 
+func maskerFor(t *testing.T, snapshot *runtime.TenantRuntimeSnapshot) (*Masker, error) {
+	t.Helper()
+	policy, err := CompilePolicy(snapshot, nil)
+	if err != nil {
+		return nil, err
+	}
+	return policy.NewMasker(), nil
+}
+
 func TestMaskerMasksAndRestoresStablePlaceholders(t *testing.T) {
-	masker, err := NewMasker(maskSnapshot())
+	masker, err := maskerFor(t, maskSnapshot())
 	if err != nil || masker == nil {
-		t.Fatalf("NewMasker()=%v,%v", masker, err)
+		t.Fatalf("maskerFor(t, )=%v,%v", masker, err)
 	}
 	original := "email alice@example.com key sk-abc123 end"
 	masked, matches := masker.Mask(original)
@@ -40,14 +49,14 @@ func TestMaskerMasksAndRestoresStablePlaceholders(t *testing.T) {
 	if restored := masker.Restore(masked); restored != original {
 		t.Fatalf("restored = %q, want %q", restored, original)
 	}
-	empty, err := NewMasker(nil)
+	empty, err := maskerFor(t, nil)
 	if err != nil || empty != nil {
 		t.Fatalf("nil snapshot masker = %v,%v", empty, err)
 	}
 }
 
 func TestStreamRestorerHandlesSplitPlaceholders(t *testing.T) {
-	masker, err := NewMasker(maskSnapshot())
+	masker, err := maskerFor(t, maskSnapshot())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +81,7 @@ func TestStreamRestorerHandlesSplitPlaceholders(t *testing.T) {
 }
 
 func TestStreamRestorerHandlesEverySplitBoundary(t *testing.T) {
-	masker, err := NewMasker(maskSnapshot())
+	masker, err := maskerFor(t, maskSnapshot())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,14 +104,11 @@ func TestStreamRestorerHandlesEverySplitBoundary(t *testing.T) {
 
 func TestGuardrailMaskRoundTripThroughHandler(t *testing.T) {
 	snapshot := maskSnapshot()
-	engine, err := CompileEngine(snapshot, nil)
+	policy, err := CompilePolicy(snapshot, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	masker, err := NewMasker(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	masker := policy.NewMasker()
 	sink := &sink{}
 	request := &kernel.RequestContext{
 		RequestID:   "r1",
@@ -112,7 +118,7 @@ func TestGuardrailMaskRoundTripThroughHandler(t *testing.T) {
 			{Role: "user", Content: "contact alice@example.com"},
 		}}},
 	}
-	input := Handler{Engine: engine, Masker: masker, Sink: sink, IDs: ids{}, Clock: clock{}}
+	input := Handler{Policy: policy, Masker: masker, Sink: sink, IDs: ids{}, Clock: clock{}}
 	if _, err := input.Handle(context.Background(), request); err != nil {
 		t.Fatal(err)
 	}
@@ -126,11 +132,43 @@ func TestGuardrailMaskRoundTripThroughHandler(t *testing.T) {
 	request.Response = &interaction.UnifiedResponse{Choices: []interaction.Choice{{
 		Message: interaction.Message{Role: "assistant", Content: "sure " + masked},
 	}}}
-	output := Handler{Engine: engine, Masker: masker, Output: true}
+	output := Handler{Policy: policy, Masker: masker, Output: true}
 	if _, err := output.Handle(context.Background(), request); err != nil {
 		t.Fatal(err)
 	}
 	if got := request.Response.Choices[0].Message.Content; got != "sure contact alice@example.com" {
 		t.Fatalf("output not restored: %q", got)
+	}
+}
+
+func TestCompiledGuardrailArtifactsReusedPerSnapshot(t *testing.T) {
+	snapshot := maskSnapshot()
+	firstPolicy, err := CompilePolicy(snapshot, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondPolicy, err := CompilePolicy(snapshot, nil)
+	if err != nil || firstPolicy != secondPolicy {
+		t.Fatalf("policy not reused: first=%p second=%p err=%v", firstPolicy, secondPolicy, err)
+	}
+	maskerOne := firstPolicy.NewMasker()
+	maskerTwo := secondPolicy.NewMasker()
+	if maskerOne.rules[0].regex != maskerTwo.rules[0].regex {
+		t.Fatal("mask rule templates were recompiled per request")
+	}
+	// Distinct snapshot generations must not share compiled policies even when
+	// tenant/version match.
+	other := runtime.NewTenantSnapshot(runtime.TenantSnapshotData{
+		TenantID: "tenant", TenantRef: "ref", Status: "active", Version: 1,
+		Guardrail: runtime.GuardrailPolicy{Mode: "enforce", Rules: []runtime.GuardrailRule{
+			{ID: "block", Kind: "keyword", Pattern: "nope", Action: "block"},
+		}},
+	})
+	otherPolicy, err := CompilePolicy(other, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otherPolicy.Engine() == firstPolicy.Engine() || !otherPolicy.Engine().Evaluate("nope").Blocked {
+		t.Fatal("snapshot generations shared a stale compiled engine")
 	}
 }

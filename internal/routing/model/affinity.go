@@ -7,9 +7,10 @@ import (
 
 const (
 	// DefaultAffinityTTL is the conversation-to-deployment sticky window.
-	DefaultAffinityTTL = 30 * time.Minute
-	defaultAffinityTTL = DefaultAffinityTTL
-	maxAffinityEntries = 4096
+	DefaultAffinityTTL         = 30 * time.Minute
+	maxAffinityEntries         = 4096
+	affinityRefreshConcurrency = 64
+	affinityRefreshPendingMax  = 512
 )
 
 // AffinityStore is the routing-facing conversation affinity store. Standard
@@ -27,8 +28,8 @@ type affinityEntry struct {
 // AffinityCache remembers the last successful deployment per conversation so
 // follow-up turns reuse the same provider prompt cache. It is best-effort and
 // process-local; callers fall back to normal planning on a miss or expiry.
-// shortcut: fixed 30m TTL; make it policy-configurable when tenants need tuning.
-// Lite uses this in-memory store; Standard uses the Redis AffinityStore.
+// The TTL is configurable by the gateway; Lite uses this in-memory store and
+// Standard uses the Redis AffinityStore.
 type AffinityCache struct {
 	mu         sync.Mutex
 	entries    map[string]affinityEntry
@@ -41,7 +42,7 @@ type AffinityCache struct {
 // uses time.Now and a non-positive ttl uses the default 30 minutes.
 func NewAffinityCache(ttl time.Duration, clock func() time.Time) *AffinityCache {
 	if ttl <= 0 {
-		ttl = defaultAffinityTTL
+		ttl = DefaultAffinityTTL
 	}
 	if clock == nil {
 		clock = time.Now
@@ -90,4 +91,111 @@ func (c *AffinityCache) Record(key, deploymentID string) {
 		}
 	}
 	c.entries[key] = affinityEntry{deploymentID: deploymentID, expiresAt: now.Add(c.ttl)}
+}
+
+// recordIfAbsent stores a refreshed remote value only when no live local value
+// already exists, so a write-through Record cannot be overwritten by an older
+// background read.
+func (c *AffinityCache) recordIfAbsent(key, deploymentID string) {
+	if c == nil || key == "" || deploymentID == "" {
+		return
+	}
+	now := c.clock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry, ok := c.entries[key]; ok && entry.expiresAt.After(now) {
+		return
+	}
+	if len(c.entries) >= c.maxEntries {
+		for existing, entry := range c.entries {
+			if !entry.expiresAt.After(now) {
+				delete(c.entries, existing)
+			}
+		}
+		if len(c.entries) >= c.maxEntries {
+			for existing := range c.entries {
+				delete(c.entries, existing)
+				break
+			}
+		}
+	}
+	c.entries[key] = affinityEntry{deploymentID: deploymentID, expiresAt: now.Add(c.ttl)}
+}
+
+// LayeredAffinityStore keeps a process-local cache in front of a shared
+// remote store such as Redis. Reads never block on the remote coordinator:
+// local hits return immediately, misses trigger one bounded background refresh
+// per key, and the next request observes the refreshed value. Writes update
+// both layers (local immediately, remote write-through).
+type LayeredAffinityStore struct {
+	local        *AffinityCache
+	remote       AffinityStore
+	refreshSlots chan struct{}
+	mu           sync.Mutex
+	pending      map[string]struct{}
+}
+
+func NewLayeredAffinityStore(ttl time.Duration, clock func() time.Time, remote AffinityStore) *LayeredAffinityStore {
+	return &LayeredAffinityStore{
+		local:        NewAffinityCache(ttl, clock),
+		remote:       remote,
+		refreshSlots: make(chan struct{}, affinityRefreshConcurrency),
+		pending:      map[string]struct{}{},
+	}
+}
+
+// Get returns the locally cached deployment, or schedules a background remote
+// refresh on a miss and returns "" (a normal affinity miss for this turn).
+func (s *LayeredAffinityStore) Get(key string) string {
+	if s == nil || key == "" {
+		return ""
+	}
+	if value := s.local.Get(key); value != "" {
+		return value
+	}
+	s.refresh(key)
+	return ""
+}
+
+func (s *LayeredAffinityStore) refresh(key string) {
+	if s.remote == nil {
+		return
+	}
+	select {
+	case s.refreshSlots <- struct{}{}:
+	default:
+		return
+	}
+	s.mu.Lock()
+	if _, exists := s.pending[key]; exists || len(s.pending) >= affinityRefreshPendingMax {
+		s.mu.Unlock()
+		<-s.refreshSlots
+		return
+	}
+	s.pending[key] = struct{}{}
+	s.mu.Unlock()
+	go func() {
+		defer func() {
+			_ = recover()
+			s.mu.Lock()
+			delete(s.pending, key)
+			s.mu.Unlock()
+			<-s.refreshSlots
+		}()
+		if value := s.remote.Get(key); value != "" {
+			s.local.recordIfAbsent(key, value)
+		}
+	}()
+}
+
+// Record updates the local cache immediately and writes through to the remote
+// store so other replicas can discover the affinity.
+func (s *LayeredAffinityStore) Record(key, deploymentID string) {
+	if s == nil || key == "" || deploymentID == "" {
+		return
+	}
+	s.local.Record(key, deploymentID)
+	if s.remote != nil {
+		s.remote.Record(key, deploymentID)
+	}
 }

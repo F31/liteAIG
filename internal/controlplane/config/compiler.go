@@ -102,6 +102,7 @@ func CompileWithSystemDefaultsAndAPIKeys(system SystemConfig, document TenantCon
 	data.Guardrail = runtime.GuardrailPolicy{
 		Mode:          document.Guardrail.Mode,
 		SecurityEpoch: document.Tenant.SecurityEpoch,
+		ShadowPercent: document.Guardrail.ShadowPercent,
 		Rules:         rules,
 		Judge:         runtime.GuardrailJudge{Enabled: document.Guardrail.Judge.Enabled, Model: document.Guardrail.Judge.Model, Action: document.Guardrail.Judge.Action},
 		Groundedness:  runtime.GuardrailGroundedness{Enabled: document.Guardrail.Groundedness.Enabled, MinOverlap: document.Guardrail.Groundedness.MinOverlap},

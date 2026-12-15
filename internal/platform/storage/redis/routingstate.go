@@ -12,7 +12,13 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 )
 
-const redisRoutingStateTimeout = 250 * time.Millisecond
+const (
+	redisRoutingStateTimeout = 250 * time.Millisecond
+	affinityKeyPrefix        = "liteaig:routing:affinity:"
+	unavailableKeyPrefix     = "liteaig:routing:unavailable:"
+	quotaKeyPrefix           = "liteaig:routing:quota:"
+	quotaWindowGrace         = time.Minute
+)
 
 func redisStateContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), redisRoutingStateTimeout)
@@ -22,22 +28,28 @@ func encodedKey(key string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(key))
 }
 
-// RedisAffinityStore is the Standard-tier, cross-replica conversation
-// affinity store. Redis failures fail open to an affinity miss.
-type RedisAffinityStore struct {
-	client  goredis.Cmdable
-	ttl     time.Duration
+type errorObserver struct {
 	onError func(op string, err error)
 }
 
-func (s *RedisAffinityStore) SetErrorObserver(observer func(op string, err error)) {
-	s.onError = observer
+func (o *errorObserver) SetErrorObserver(observer func(op string, err error)) {
+	if o != nil {
+		o.onError = observer
+	}
 }
 
-func (s *RedisAffinityStore) report(op string, err error) {
-	if s != nil && s.onError != nil && err != nil && !errors.Is(err, goredis.Nil) {
-		s.onError(op, err)
+func (o *errorObserver) report(op string, err error) {
+	if o != nil && o.onError != nil && err != nil && !errors.Is(err, goredis.Nil) {
+		o.onError(op, err)
 	}
+}
+
+// RedisAffinityStore is the Standard-tier, cross-replica conversation
+// affinity store. Redis failures fail open to an affinity miss.
+type RedisAffinityStore struct {
+	client goredis.Cmdable
+	ttl    time.Duration
+	errorObserver
 }
 
 func NewRedisAffinityStore(client goredis.Cmdable, ttl time.Duration) *RedisAffinityStore {
@@ -53,7 +65,7 @@ func (s *RedisAffinityStore) Get(key string) string {
 	}
 	ctx, cancel := redisStateContext()
 	defer cancel()
-	value, err := s.client.Get(ctx, "liteaig:routing:affinity:"+encodedKey(key)).Result()
+	value, err := s.client.Get(ctx, affinityKeyPrefix+encodedKey(key)).Result()
 	if err != nil {
 		s.report("affinity.get", err)
 		return ""
@@ -67,25 +79,15 @@ func (s *RedisAffinityStore) Record(key, deploymentID string) {
 	}
 	ctx, cancel := redisStateContext()
 	defer cancel()
-	s.report("affinity.record", s.client.Set(ctx, "liteaig:routing:affinity:"+encodedKey(key), deploymentID, s.ttl).Err())
+	s.report("affinity.record", s.client.Set(ctx, affinityKeyPrefix+encodedKey(key), deploymentID, s.ttl).Err())
 }
 
 // RedisUnavailableStore is the Standard-tier deployment cooldown store.
 // Redis failures fail open (deployment treated as available).
 type RedisUnavailableStore struct {
-	client  goredis.Cmdable
-	ttl     time.Duration
-	onError func(op string, err error)
-}
-
-func (s *RedisUnavailableStore) SetErrorObserver(observer func(op string, err error)) {
-	s.onError = observer
-}
-
-func (s *RedisUnavailableStore) report(op string, err error) {
-	if s != nil && s.onError != nil && err != nil && !errors.Is(err, goredis.Nil) {
-		s.onError(op, err)
-	}
+	client goredis.Cmdable
+	ttl    time.Duration
+	errorObserver
 }
 
 var unavailableMarkScript = goredis.NewScript(`
@@ -122,12 +124,43 @@ func (s *RedisUnavailableStore) Reason(key string) (string, bool) {
 	}
 	ctx, cancel := redisStateContext()
 	defer cancel()
-	value, err := s.client.Get(ctx, "liteaig:routing:unavailable:"+encodedKey(key)).Result()
+	value, err := s.client.Get(ctx, unavailableKeyPrefix+encodedKey(key)).Result()
 	if err != nil {
 		s.report("unavailable.reason", err)
 		return "", false
 	}
 	return value, true
+}
+
+// Reasons reads multiple cooldowns in one MGET round trip. Missing keys and
+// Redis failures are omitted (fail-open).
+func (s *RedisUnavailableStore) Reasons(keys []string) map[string]string {
+	result := map[string]string{}
+	if s == nil || s.client == nil || len(keys) == 0 {
+		return result
+	}
+	redisKeys := make([]string, len(keys))
+	for i, key := range keys {
+		redisKeys[i] = unavailableKeyPrefix + encodedKey(key)
+	}
+	ctx, cancel := redisStateContext()
+	defer cancel()
+	values, err := s.client.MGet(ctx, redisKeys...).Result()
+	if err != nil {
+		s.report("unavailable.reasons", err)
+		return result
+	}
+	for i, value := range values {
+		if i >= len(keys) {
+			break
+		}
+		reason, ok := value.(string)
+		if !ok || reason == "" {
+			continue
+		}
+		result[keys[i]] = reason
+	}
+	return result
 }
 
 func (s *RedisUnavailableStore) Clear(key string) {
@@ -136,26 +169,16 @@ func (s *RedisUnavailableStore) Clear(key string) {
 	}
 	ctx, cancel := redisStateContext()
 	defer cancel()
-	s.report("unavailable.clear", s.client.Del(ctx, "liteaig:routing:unavailable:"+encodedKey(key)).Err())
+	s.report("unavailable.clear", s.client.Del(ctx, unavailableKeyPrefix+encodedKey(key)).Err())
 }
 
 // RedisQuotaStore is the Standard-tier credential quota window counter.
 // Counters are keyed by the epoch-aligned window start so a rollover starts
 // from zero without extra coordination. Redis failures fail open to zero used.
 type RedisQuotaStore struct {
-	client  goredis.Cmdable
-	clock   func() time.Time
-	onError func(op string, err error)
-}
-
-func (s *RedisQuotaStore) SetErrorObserver(observer func(op string, err error)) {
-	s.onError = observer
-}
-
-func (s *RedisQuotaStore) report(op string, err error) {
-	if s != nil && s.onError != nil && err != nil && !errors.Is(err, goredis.Nil) {
-		s.onError(op, err)
-	}
+	client goredis.Cmdable
+	clock  func() time.Time
+	errorObserver
 }
 
 var quotaAddScript = goredis.NewScript(`
@@ -195,15 +218,66 @@ func (s *RedisQuotaStore) Used(tenantID, credentialID string, window time.Durati
 	return used
 }
 
+// UsedMany reads several credential quota counters in one MGET round trip.
+// Every requested key is present in the result (zero when missing or invalid).
+func (s *RedisQuotaStore) UsedMany(tenantID string, keys []credentialpool.QuotaKey) map[credentialpool.QuotaKey]float64 {
+	result := make(map[credentialpool.QuotaKey]float64, len(keys))
+	if len(keys) == 0 {
+		return result
+	}
+	for _, key := range keys {
+		result[key] = 0
+	}
+	if s == nil || s.client == nil {
+		return result
+	}
+	now := s.clock()
+	queryKeys := make([]string, 0, len(keys))
+	requested := make([]credentialpool.QuotaKey, 0, len(keys))
+	for _, key := range keys {
+		if key.CredentialID == "" || key.Window <= 0 {
+			continue
+		}
+		start := now.Truncate(key.Window)
+		queryKeys = append(queryKeys, s.quotaKey(tenantID, key.CredentialID, key.Window, start))
+		requested = append(requested, key)
+	}
+	if len(queryKeys) == 0 {
+		return result
+	}
+	ctx, cancel := redisStateContext()
+	defer cancel()
+	values, err := s.client.MGet(ctx, queryKeys...).Result()
+	if err != nil {
+		s.report("quota.get_many", err)
+		return result
+	}
+	for i, value := range values {
+		if i >= len(requested) {
+			break
+		}
+		raw, ok := value.(string)
+		if !ok {
+			continue
+		}
+		used, parseErr := strconv.ParseFloat(raw, 64)
+		if parseErr != nil || used < 0 {
+			continue
+		}
+		result[requested[i]] = used
+	}
+	return result
+}
+
 func (s *RedisQuotaStore) Add(tenantID, credentialID string, window time.Duration, tokens int64) {
 	if s == nil || s.client == nil || credentialID == "" || window <= 0 || tokens <= 0 {
 		return
 	}
 	now := s.clock()
 	start := now.Truncate(window)
-	ttl := start.Add(window).Add(time.Minute).Sub(now)
+	ttl := start.Add(window).Add(quotaWindowGrace).Sub(now)
 	if ttl <= 0 {
-		ttl = time.Minute
+		ttl = quotaWindowGrace
 	}
 	ctx, cancel := redisStateContext()
 	defer cancel()
@@ -211,7 +285,8 @@ func (s *RedisQuotaStore) Add(tenantID, credentialID string, window time.Duratio
 }
 
 var (
-	_ routingmodel.AffinityStore    = (*RedisAffinityStore)(nil)
-	_ routingmodel.UnavailableStore = (*RedisUnavailableStore)(nil)
-	_ credentialpool.QuotaStore     = (*RedisQuotaStore)(nil)
+	_ routingmodel.AffinityStore            = (*RedisAffinityStore)(nil)
+	_ routingmodel.UnavailableStore         = (*RedisUnavailableStore)(nil)
+	_ routingmodel.UnavailableBatchReasoner = (*RedisUnavailableStore)(nil)
+	_ credentialpool.QuotaStore             = (*RedisQuotaStore)(nil)
 )

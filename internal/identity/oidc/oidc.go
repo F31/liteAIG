@@ -197,7 +197,6 @@ type MockVerifier struct {
 	ExpectedAudience string
 	Valid            *Claims
 	Err              error
-	now              func() time.Time
 }
 
 // VerifyIDToken returns the configured result.

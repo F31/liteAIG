@@ -225,7 +225,7 @@ func recordFileMappingPurge(removed int64, at time.Time) {
 // admin origin: process health, Go runtime basics, and cross-tenant aggregates
 // over the durable request ledger. No prompts, keys, or per-request detail are
 // ever exposed.
-func liteMetrics(store *sqlrepo.Store) webkit.Handler {
+func liteMetrics(store *sqlrepo.Store, routing *routingMetrics) webkit.Handler {
 	return func(c *webkit.Context) error {
 		ctx := c.Request().Context()
 		var body strings.Builder
@@ -263,6 +263,9 @@ func liteMetrics(store *sqlrepo.Store) webkit.Handler {
 		writeAuditRetentionMetrics(write)
 		writeFileMappingRetentionMetrics(write)
 		writeRoutingStateMetrics(write)
+		writeCatalogRefreshMetrics(write)
+		writeGuardrailMetrics(write)
+		writeAdaptiveRoutingMetrics(write, routing)
 
 		c.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		c.Header().Set("Cache-Control", "no-store")
@@ -414,5 +417,61 @@ func writeAuxiliaryMetrics(write func(string, ...any)) {
 	write("# TYPE liteaig_auxiliary_tokens_total counter\n")
 	for key, value := range tokens {
 		write("liteaig_auxiliary_tokens_total{kind=%q,outcome=%q} %d\n", key.kind, key.outcome, value)
+	}
+}
+
+func writeAdaptiveRoutingMetrics(write func(string, ...any), routing *routingMetrics) {
+	if routing == nil {
+		return
+	}
+	samples, dropped := routing.export(time.Now())
+	if dropped > 0 {
+		write("# HELP liteaig_routing_deployment_metrics_dropped Samples dropped due to the export cardinality limit.\n")
+		write("# TYPE liteaig_routing_deployment_metrics_dropped gauge\n")
+		write("liteaig_routing_deployment_metrics_dropped %d\n", dropped)
+	}
+	if len(samples) == 0 {
+		return
+	}
+	write("# HELP liteaig_routing_deployment_requests_total Completed requests in the adaptive routing window.\n")
+	write("# TYPE liteaig_routing_deployment_requests_total counter\n")
+	for _, sample := range samples {
+		write("liteaig_routing_deployment_requests_total{tenant_id=%q,deployment_id=%q,outcome=\"success\"} %d\n", sample.TenantID, sample.DeploymentID, sample.Success)
+		write("liteaig_routing_deployment_requests_total{tenant_id=%q,deployment_id=%q,outcome=\"failure\"} %d\n", sample.TenantID, sample.DeploymentID, sample.Failed)
+	}
+	write("# HELP liteaig_routing_deployment_latency_ms Adaptive routing EWMA latency.\n")
+	write("# TYPE liteaig_routing_deployment_latency_ms gauge\n")
+	for _, sample := range samples {
+		write("liteaig_routing_deployment_latency_ms{tenant_id=%q,deployment_id=%q} %g\n", sample.TenantID, sample.DeploymentID, sample.LatencyMS)
+	}
+	write("# HELP liteaig_routing_deployment_p99_latency_ms Adaptive routing window p99 latency (histogram approximation).\n")
+	write("# TYPE liteaig_routing_deployment_p99_latency_ms gauge\n")
+	for _, sample := range samples {
+		write("liteaig_routing_deployment_p99_latency_ms{tenant_id=%q,deployment_id=%q} %g\n", sample.TenantID, sample.DeploymentID, sample.P99LatencyMS)
+	}
+	write("# HELP liteaig_routing_deployment_inflight Currently executing requests for the deployment.\n")
+	write("# TYPE liteaig_routing_deployment_inflight gauge\n")
+	for _, sample := range samples {
+		write("liteaig_routing_deployment_inflight{tenant_id=%q,deployment_id=%q} %d\n", sample.TenantID, sample.DeploymentID, sample.Inflight)
+	}
+	write("# HELP liteaig_routing_deployment_failure_ratio Failure share in the adaptive routing window.\n")
+	write("# TYPE liteaig_routing_deployment_failure_ratio gauge\n")
+	for _, sample := range samples {
+		total := sample.Success + sample.Failed
+		ratio := 0.0
+		if total > 0 {
+			ratio = float64(sample.Failed) / float64(total)
+		}
+		write("liteaig_routing_deployment_failure_ratio{tenant_id=%q,deployment_id=%q} %g\n", sample.TenantID, sample.DeploymentID, ratio)
+	}
+	write("# HELP liteaig_routing_deployment_cost Adaptive routing EWMA cost.\n")
+	write("# TYPE liteaig_routing_deployment_cost gauge\n")
+	for _, sample := range samples {
+		write("liteaig_routing_deployment_cost{tenant_id=%q,deployment_id=%q} %g\n", sample.TenantID, sample.DeploymentID, sample.Cost)
+	}
+	write("# HELP liteaig_routing_deployment_cache_affinity Adaptive routing EWMA prompt-cache hit ratio.\n")
+	write("# TYPE liteaig_routing_deployment_cache_affinity gauge\n")
+	for _, sample := range samples {
+		write("liteaig_routing_deployment_cache_affinity{tenant_id=%q,deployment_id=%q} %g\n", sample.TenantID, sample.DeploymentID, sample.CacheAffinity)
 	}
 }

@@ -12,29 +12,30 @@ import (
 // RequestContext is the strongly typed state shared by fixed pipeline stages.
 // Snapshot is captured once during admission and must not be replaced in flight.
 type RequestContext struct {
-	RequestID            string
-	ReceivedAt           time.Time
-	Snapshot             *runtime.TenantRuntimeSnapshot
-	Interaction          *interaction.Context
-	Request              *interaction.UnifiedRequest
-	Response             *interaction.UnifiedResponse
-	Usage                *interaction.UnifiedUsage
-	Source               string
-	Key                  runtime.APIKey // authenticated principal credential (data plane)
-	SelectedDeploymentID string
-	ProviderCost         *float64
-	Latency              time.Duration
-	TTFT                 time.Duration          // time to first delivered stream chunk
-	Err                  error                  // stage error captured before deferred accounting
-	CacheHit             bool                   // response was served from the Exact Cache
-	CachePending         bool                   // response should be written back to the Exact Cache
-	CacheKey             string                 // scoped cache key for the current request
-	StreamWriter         contracts.StreamWriter // optional live sink for streaming invocations
-	BudgetPolicyID       string                 // budget policy reserved during preflight
-	ReservationID        string                 // reservation to reconcile/release at finalize
-	BudgetEstimated      int64                  // tokens reserved against the budget
-	BudgetSoftWarning    bool                   // soft budget exceeded (degraded, not blocked)
-	TPMEstimated         int64                  // tokens pre-reserved against the TPM meter
+	RequestID              string
+	ReceivedAt             time.Time
+	Snapshot               *runtime.TenantRuntimeSnapshot
+	Interaction            *interaction.Context
+	Request                *interaction.UnifiedRequest
+	Response               *interaction.UnifiedResponse
+	Usage                  *interaction.UnifiedUsage
+	Source                 string
+	Key                    runtime.APIKey // authenticated principal credential (data plane)
+	SelectedDeploymentID   string
+	ProviderCost           *float64
+	Latency                time.Duration
+	TTFT                   time.Duration          // time to first delivered stream chunk
+	Err                    error                  // stage error captured before deferred accounting
+	CacheHit               bool                   // response was served from the Exact Cache
+	CachePending           bool                   // response should be written back to the Exact Cache
+	CacheKey               string                 // scoped cache key for the current request
+	CacheNormalizedRequest []byte                 // canonical request bytes computed once for cache/embedding reuse
+	StreamWriter           contracts.StreamWriter // optional live sink for streaming invocations
+	BudgetPolicyID         string                 // budget policy reserved during preflight
+	ReservationID          string                 // reservation to reconcile/release at finalize
+	BudgetEstimated        int64                  // tokens reserved against the budget
+	BudgetSoftWarning      bool                   // soft budget exceeded (degraded, not blocked)
+	TPMEstimated           int64                  // tokens pre-reserved against the TPM meter
 }
 
 func (c *RequestContext) TenantID() string {

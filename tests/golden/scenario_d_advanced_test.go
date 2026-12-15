@@ -18,7 +18,7 @@ func TestScenarioDAdvancedOutputGuardrailRedacted(t *testing.T) {
 	engine, _ := builtin.New(builtin.Policy{})
 	store := &advancedEventStore{}
 	handler := guardrail.Handler{
-		Engine: engine, Output: true, IDs: idsGen{}, Clock: sysClock{},
+		Policy: guardrail.NewPolicyFromEngine(engine), Output: true, IDs: idsGen{}, Clock: sysClock{},
 		Groundedness:   groundedness.NewOverlapChecker(0.5),
 		Judge:          judge.NewMockJudge([]string{"dangerous"}),
 		Action:         "mark",

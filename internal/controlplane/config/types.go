@@ -58,10 +58,11 @@ type GuardrailRule struct {
 
 // GuardrailPolicy is the compiled guardrail policy for a Tenant.
 type GuardrailPolicy struct {
-	Mode         string                `json:"mode,omitempty"`
-	Rules        []GuardrailRule       `json:"rules,omitempty"`
-	Judge        GuardrailJudge        `json:"judge,omitempty"`
-	Groundedness GuardrailGroundedness `json:"groundedness,omitempty"`
+	Mode          string                `json:"mode,omitempty"`
+	ShadowPercent int                   `json:"shadow_percent,omitempty"`
+	Rules         []GuardrailRule       `json:"rules,omitempty"`
+	Judge         GuardrailJudge        `json:"judge,omitempty"`
+	Groundedness  GuardrailGroundedness `json:"groundedness,omitempty"`
 }
 
 // GuardrailJudge enables the LLM-as-Judge output checkpoint: completions are

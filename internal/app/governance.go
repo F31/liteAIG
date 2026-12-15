@@ -355,7 +355,3 @@ func parseVerificationKeys(keys []backend.VerificationKey) ([]a2a.PublicKey, err
 	}
 	return out, nil
 }
-
-func newLiteLifecycle(now func() time.Time) *federation.Lifecycle {
-	return federation.NewLifecycle(now)
-}

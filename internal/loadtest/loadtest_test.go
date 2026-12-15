@@ -171,3 +171,54 @@ func TestLoadtestReportsHTTPErrors(t *testing.T) {
 		t.Fatalf("violations = %v", report.SLOViolations)
 	}
 }
+
+func TestLoadtestPromptBytesControlsPayloadSize(t *testing.T) {
+	var gotLen atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if len(body.Messages) > 0 {
+			gotLen.Store(int64(len(body.Messages[0].Content)))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(server.Close)
+	report, err := Run(context.Background(), Config{
+		BaseURL: server.URL, APIKey: "sk-test", Model: "default-chat",
+		Duration: 300 * time.Millisecond, Concurrency: 1, PromptBytes: 512,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotLen.Load() != 512 || report.PromptBytes != 512 {
+		t.Fatalf("prompt length=%d report.promptBytes=%d", gotLen.Load(), report.PromptBytes)
+	}
+}
+
+func TestCompareReportsDetectsRegressions(t *testing.T) {
+	baseline := Report{Mode: "chat", RPS: 1000, LatencyP99MS: 100, LatencyP999MS: 200, TTFTP99MS: 50}
+	current := Report{Mode: "chat", RPS: 900, LatencyP99MS: 125, LatencyP999MS: 300, TTFTP99MS: 60}
+	cmp := Compare(baseline, current, DefaultCompareTolerances())
+	if len(cmp.Regressions) != 4 {
+		t.Fatalf("regressions = %v, comparison=%+v", cmp.Regressions, cmp)
+	}
+	if cmp.RPSDeltaPercent >= 0 || cmp.P99DeltaPercent <= 0 || cmp.P999DeltaPercent <= 0 || cmp.TTFTDeltaPercent <= 0 {
+		t.Fatalf("deltas = %+v", cmp)
+	}
+	if clean := Compare(baseline, Report{Mode: "chat", RPS: 1100, LatencyP99MS: 90, LatencyP999MS: 180, TTFTP99MS: 40}, DefaultCompareTolerances()); len(clean.Regressions) != 0 {
+		t.Fatalf("unexpected regressions: %v", clean.Regressions)
+	}
+	tolerances := DefaultCompareTolerances()
+	tolerances.MaxP999IncreasePercent = 0
+	if disabled := Compare(baseline, Report{Mode: "chat", RPS: 1000, LatencyP99MS: 100, LatencyP999MS: 1000, TTFTP99MS: 50}, tolerances); len(disabled.Regressions) != 0 {
+		t.Fatalf("p999 gate should be disabled: %v", disabled.Regressions)
+	}
+	if mismatch := Compare(baseline, Report{Mode: "stream"}, DefaultCompareTolerances()); len(mismatch.Regressions) == 0 {
+		t.Fatal("mode mismatch not reported")
+	}
+}

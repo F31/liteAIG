@@ -2,25 +2,13 @@ package coordination
 
 import (
 	"context"
-	"os"
 	"sync"
 	"testing"
-
-	"github.com/redis/go-redis/v9"
 )
 
 func newRedisInflight(t *testing.T) *RedisInflightCounter {
 	t.Helper()
-	addr := os.Getenv("LITEAIG_TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("LITEAIG_TEST_REDIS_ADDR is not configured")
-	}
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
-	if err := client.FlushDB(context.Background()).Err(); err != nil {
-		t.Fatal(err)
-	}
-	return NewRedisInflightCounter(client)
+	return NewRedisInflightCounter(testRedisClient(t))
 }
 
 func TestRedisInflightIncrDecrGet(t *testing.T) {
@@ -63,15 +51,7 @@ func TestRedisInflightDecrNeverGoesNegative(t *testing.T) {
 }
 
 func TestRedisInflightCopiesAcrossLeases(t *testing.T) {
-	addr := os.Getenv("LITEAIG_TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("LITEAIG_TEST_REDIS_ADDR is not configured")
-	}
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
-	if err := client.FlushDB(context.Background()).Err(); err != nil {
-		t.Fatal(err)
-	}
+	client := testRedisClient(t)
 	counter := NewRedisInflightCounter(client)
 	ctx := context.Background()
 	const scope = "{tenant:t}:deployment:d"

@@ -191,11 +191,6 @@ func (s *notificationSink) setSettings(settings *alert.NotificationSettings) err
 	return nil
 }
 
-func (s *notificationSink) close() {
-	s.closeQueue()
-	s.closeRoutes()
-}
-
 func (s *notificationSink) closeQueue() {
 	s.mu.Lock()
 	if !s.closed {

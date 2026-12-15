@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/F31/liteAIG/internal/resilience/credentialpool"
 )
 
 func TestRedisRoutingStoresFailOpenAndReportErrors(t *testing.T) {
@@ -133,5 +135,51 @@ func TestRedisQuotaStoreCountsAndRollsWindow(t *testing.T) {
 	store.Add(tenant, "cred-a", window, 15)
 	if got := store.Used(tenant, "cred-a", window); got != 15 {
 		t.Fatalf("new window used = %v, want 15", got)
+	}
+}
+
+func TestRedisUnavailableStoreReasonsBatchesReads(t *testing.T) {
+	client := testClient(t)
+	store := NewRedisUnavailableStore(client, time.Minute)
+	suffix := time.Now().Format("150405.000000000")
+	keyA := "batch-a-" + suffix
+	keyB := "batch-b-" + suffix
+	keyMissing := "batch-missing-" + suffix
+	t.Cleanup(func() {
+		_ = client.Del(context.Background(),
+			"liteaig:routing:unavailable:"+encodedKey(keyA),
+			"liteaig:routing:unavailable:"+encodedKey(keyB),
+		).Err()
+	})
+	store.Mark(keyA, "no_channel")
+	store.Mark(keyB, "model_not_found")
+	reasons := store.Reasons([]string{keyA, keyB, keyMissing})
+	if reasons[keyA] != "no_channel" || reasons[keyB] != "model_not_found" {
+		t.Fatalf("reasons = %+v", reasons)
+	}
+	if _, ok := reasons[keyMissing]; ok {
+		t.Fatalf("missing key included: %+v", reasons)
+	}
+}
+
+func TestRedisQuotaStoreUsedMany(t *testing.T) {
+	client := testClient(t)
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	store := NewRedisQuotaStore(client, func() time.Time { return now })
+	tenant := t.Name() + "-" + time.Now().Format("150405.000000000")
+	window := time.Hour
+	store.Add(tenant, "cred-a", window, 40)
+	store.Add(tenant, "cred-b", window, 7)
+	used := store.UsedMany(tenant, []credentialpool.QuotaKey{
+		{CredentialID: "cred-a", Window: window},
+		{CredentialID: "cred-b", Window: window},
+		{CredentialID: "missing", Window: window},
+	})
+	if used[credentialpool.QuotaKey{CredentialID: "cred-a", Window: window}] != 40 ||
+		used[credentialpool.QuotaKey{CredentialID: "cred-b", Window: window}] != 7 {
+		t.Fatalf("used = %+v", used)
+	}
+	if value, ok := used[credentialpool.QuotaKey{CredentialID: "missing", Window: window}]; !ok || value != 0 {
+		t.Fatalf("missing key = %v,%v", value, ok)
 	}
 }

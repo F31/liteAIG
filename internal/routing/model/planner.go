@@ -45,6 +45,7 @@ type Input struct {
 // DeploymentMetrics carries soft-scoring inputs observed per deployment.
 type DeploymentMetrics struct {
 	LatencyMS     float64 // lower is better
+	P99LatencyMS  float64 // tail latency; lower is better; when set it may dominate LatencyMS
 	Cost          float64 // lower is better
 	Load          float64 // lower is better
 	CacheAffinity float64 // higher is better
@@ -282,12 +283,19 @@ func defaultScoreWeights(configured map[string]float64) map[string]float64 {
 // softScores computes a bounded normalized weighted sum per deployment. Each
 // metric is normalized against the observed maximum with a noise floor so small
 // absolute differences do not dominate, and lower total scores are preferred.
+func scoringLatency(metric DeploymentMetrics) float64 {
+	if metric.P99LatencyMS > metric.LatencyMS {
+		return metric.P99LatencyMS
+	}
+	return metric.LatencyMS
+}
+
 func softScores(policy runtime.RoutePolicy, items []runtime.Deployment, metrics map[string]DeploymentMetrics) (map[string]float64, map[string]map[string]float64) {
 	weights := defaultScoreWeights(policy.ScoreWeights)
 	latencyMax, costMax, loadMax, affinityMax := 0.0, 0.0, 0.0, 0.0
 	for _, item := range items {
 		metric := metrics[item.ID]
-		latencyMax = math.Max(latencyMax, metric.LatencyMS)
+		latencyMax = math.Max(latencyMax, scoringLatency(metric))
 		costMax = math.Max(costMax, metric.Cost)
 		loadMax = math.Max(loadMax, metric.Load)
 		affinityMax = math.Max(affinityMax, metric.CacheAffinity)
@@ -302,7 +310,7 @@ func softScores(policy runtime.RoutePolicy, items []runtime.Deployment, metrics 
 	breaks := map[string]map[string]float64{}
 	for _, item := range items {
 		metric := metrics[item.ID]
-		latencyComponent := math.Min(metric.LatencyMS/latencyScale, 1)
+		latencyComponent := math.Min(scoringLatency(metric)/latencyScale, 1)
 		costComponent := math.Min(metric.Cost/costScale, 1)
 		loadComponent := math.Min(metric.Load/loadScale, 1)
 		affinityComponent := math.Min(metric.CacheAffinity/affinityScale, 1)

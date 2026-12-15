@@ -9,7 +9,6 @@ const (
 	// DefaultUnavailableTTL is the deployment cooldown window after a
 	// deployment-scoped failure (no channel / model not found).
 	DefaultUnavailableTTL = 60 * time.Second
-	defaultUnavailableTTL = DefaultUnavailableTTL
 	maxUnavailableEntries = 4096
 )
 
@@ -21,6 +20,13 @@ type UnavailableStore interface {
 	Clear(key string)
 }
 
+// UnavailableBatchReasoner is an optional capability for stores backed by a
+// remote coordinator. Batching avoids one network round trip per deployment
+// when building a route plan; implementations must preserve fail-open behavior.
+type UnavailableBatchReasoner interface {
+	Reasons(keys []string) map[string]string
+}
+
 type unavailableEntry struct {
 	reason    string
 	expiresAt time.Time
@@ -29,8 +35,8 @@ type unavailableEntry struct {
 // UnavailableCache remembers deployments whose provider recently reported a
 // deployment-scoped failure (no channel, model not found) so the planner
 // deprioritizes them for a short TTL instead of burning every request on them.
-// shortcut: fixed 60s TTL; make it policy-configurable if tenants need it.
-// Lite uses this in-memory store; Standard uses the Redis UnavailableStore.
+// The TTL is configurable by the gateway; Lite uses this in-memory store and
+// Standard uses the Redis UnavailableStore.
 type UnavailableCache struct {
 	mu         sync.Mutex
 	entries    map[string]unavailableEntry
@@ -43,7 +49,7 @@ type UnavailableCache struct {
 // the 60s default and a nil clock uses time.Now.
 func NewUnavailableCache(ttl time.Duration, clock func() time.Time) *UnavailableCache {
 	if ttl <= 0 {
-		ttl = defaultUnavailableTTL
+		ttl = DefaultUnavailableTTL
 	}
 	if clock == nil {
 		clock = time.Now

@@ -190,3 +190,34 @@ func TestSimulatorMatchesProductionDecision(t *testing.T) {
 		t.Fatalf("simulator divergence: %s vs %s", production.Selected(), replay.Selected())
 	}
 }
+
+func TestSoftScorePenalizesP99TailLatency(t *testing.T) {
+	snapshot := runtime.NewTenantSnapshot(runtime.TenantSnapshotData{
+		TenantID: "tenant", TenantRef: "ref", Status: "active", Version: 3,
+		Projects:    []runtime.Project{{ID: "project", Status: "active", AllowedDataRegions: []string{"us"}, ResidencyEnforcement: "strict"}},
+		Providers:   []runtime.Provider{{ID: "provider", Status: "enabled"}},
+		Credentials: []runtime.Credential{{ID: "credential", ProviderID: "provider", Status: "enabled"}},
+		Deployments: []runtime.Deployment{
+			{ID: "cheap", ProviderID: "provider", CredentialID: "credential", Status: "enabled", DataRegion: "us", Capabilities: []string{"chat"}},
+			{ID: "fast", ProviderID: "provider", CredentialID: "credential", Status: "enabled", DataRegion: "us", Capabilities: []string{"chat"}},
+			{ID: "slow", ProviderID: "provider", CredentialID: "credential", Status: "enabled", DataRegion: "us", Capabilities: []string{"chat"}},
+		},
+		RoutePolicies: []runtime.RoutePolicy{{ID: "route", ProjectID: "project", Strategy: "soft", DeploymentIDs: []string{"cheap", "fast", "slow"}, ScoreWeights: map[string]float64{"latency": 1}, Version: 2}},
+		LogicalModels: []runtime.LogicalModel{{ID: "logical", Alias: "default-chat", RoutePolicyID: "route"}},
+	})
+	plan, err := (&Planner{}).Plan(Input{
+		Snapshot: snapshot, LogicalModel: "default-chat", ProjectID: "project",
+		RequestID: "r-tail", RequiredCapabilities: []string{"chat"},
+		Metrics: map[string]DeploymentMetrics{
+			"cheap": {Cost: 0.01, LatencyMS: 10, P99LatencyMS: 1000},
+			"fast":  {Cost: 0.10, LatencyMS: 20, P99LatencyMS: 20},
+			"slow":  {Cost: 0.05, LatencyMS: 30, P99LatencyMS: 30},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Selected() != "fast" {
+		t.Fatalf("tail-aware score selected %q, want fast", plan.Selected())
+	}
+}

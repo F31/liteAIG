@@ -24,8 +24,8 @@ func TestUnavailableMemoryDeprioritizesFailedDeployment(t *testing.T) {
 		events:      sink,
 		ids:         id.NewGenerator(nil),
 	}
-	pipeline.metrics.observe("cheap", 100, 0.10, 0, true)
-	pipeline.metrics.observe("fast", 10, 0.01, 0, true)
+	pipeline.metrics.observe("tenant", "cheap", 100, 0.10, 0, true)
+	pipeline.metrics.observe("tenant", "fast", 10, 0.01, 0, true)
 	request := &kernel.RequestContext{
 		RequestID:   "r1",
 		Snapshot:    snapshot,

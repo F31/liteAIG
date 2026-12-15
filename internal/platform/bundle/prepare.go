@@ -34,15 +34,15 @@ func Prepare(b *RuntimeBundle, publicKey ed25519.PublicKey, validator LocalValid
 	return Result{Ack: true}
 }
 
-// ActivationError reports a bundle that cannot activate atomically.
-var ActivationError = errors.New("cannot activate a bundle that was not ACKed")
+// ErrActivation reports a bundle that cannot activate atomically.
+var ErrActivation = errors.New("cannot activate a bundle that was not ACKed")
 
 // Activate replaces the active snapshot only for an ACKed bundle. A NACKed
 // bundle must be rejected by the caller before reaching Activate; this guard
 // prevents partial activation.
 func Activate(b *RuntimeBundle, acked bool) error {
 	if !acked {
-		return ActivationError
+		return ErrActivation
 	}
 	if b.Snapshot == nil {
 		return errors.New("bundle has no compiled snapshot")

@@ -3,13 +3,11 @@ package guardrail
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/F31/liteAIG/internal/guardrail/builtin"
-	"github.com/F31/liteAIG/internal/kernel/runtime"
 )
 
 const (
@@ -32,49 +30,6 @@ type Masker struct {
 	mu      sync.Mutex
 	rules   []maskRule
 	reverse map[string]string
-}
-
-// NewMasker compiles the snapshot guardrail rules whose action is "mask".
-// It returns (nil, nil) when the tenant has no reversible masking rules.
-func NewMasker(snapshot *runtime.TenantRuntimeSnapshot) (*Masker, error) {
-	if snapshot == nil {
-		return nil, nil
-	}
-	policy := snapshot.GuardrailPolicy()
-	var rules []maskRule
-	for _, rule := range policy.Rules {
-		if rule.Action != "mask" {
-			continue
-		}
-		if rule.ID == "" || rule.Pattern == "" {
-			return nil, errors.New("invalid mask guardrail rule")
-		}
-		if !containsString(builtin.RuleKinds, rule.Kind) {
-			return nil, errors.New("unsupported mask guardrail rule kind")
-		}
-		pattern := rule.Pattern
-		if rule.Kind == "keyword" {
-			pattern = regexp.QuoteMeta(rule.Pattern)
-		}
-		compiled, err := regexp.Compile(pattern)
-		if err != nil {
-			return nil, err
-		}
-		rules = append(rules, maskRule{id: rule.ID, regex: compiled})
-	}
-	if len(rules) == 0 {
-		return nil, nil
-	}
-	return &Masker{rules: rules, reverse: map[string]string{}}, nil
-}
-
-func containsString(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 // HasRules reports whether the masker has any compiled rules.

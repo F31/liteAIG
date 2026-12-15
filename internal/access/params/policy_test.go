@@ -79,6 +79,16 @@ func TestApplyRequestCrossProviderFieldConformance(t *testing.T) {
 	}
 }
 
+func TestConfiguredSupportDoesNotMutateDefaults(t *testing.T) {
+	custom := &interaction.UnifiedRequest{Model: "m", Parameters: map[string]json.RawMessage{"vendor_flag": json.RawMessage("true")}}
+	if _, _, err := ApplyRequest(custom, "openai", []string{"vendor_flag"}, nil, interaction.ParametersStrict); err != nil {
+		t.Fatalf("configured supported parameter rejected: %v", err)
+	}
+	if _, _, err := ApplyRequest(custom, "openai", nil, nil, interaction.ParametersStrict); err == nil {
+		t.Fatal("configured support leaked into shared defaults")
+	}
+}
+
 func TestFilterAllowsExplicitPassthrough(t *testing.T) {
 	input := map[string]json.RawMessage{"vendor_option": json.RawMessage(`"enabled"`)}
 	support := interaction.ParameterSupport{PassthroughAllowlist: map[string]bool{"vendor_option": true}}

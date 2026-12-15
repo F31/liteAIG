@@ -44,7 +44,7 @@ func New(config Config, client *http.Client, secrets SecretResolver) (*Connector
 		return nil, errors.New("valid Anthropic base URL is required")
 	}
 	if parsed.Scheme != "https" && !config.AllowInsecureHTTP {
-		return nil, errors.New("Anthropic connector requires HTTPS")
+		return nil, errors.New("anthropic connector requires HTTPS")
 	}
 	if config.SecretRef == "" || config.MessagesPath == "" || config.APIVersion == "" || config.RequestTimeout <= 0 || config.HealthTimeout <= 0 || client == nil || secrets == nil {
 		return nil, errors.New("complete Anthropic connector configuration is required")
@@ -53,7 +53,7 @@ func New(config Config, client *http.Client, secrets SecretResolver) (*Connector
 }
 func (c *Connector) Invoke(ctx context.Context, request contracts.InvocationRequest) (*contracts.InvocationResponse, error) {
 	if request.Request == nil || request.Request.Kind != interaction.RequestChat && request.Request.Kind != interaction.RequestResponses {
-		return nil, errors.New("Anthropic connector requires chat request")
+		return nil, errors.New("anthropic connector requires chat request")
 	}
 	body, err := protocol.EncodeMessages(request.Request)
 	if err != nil {
@@ -75,7 +75,7 @@ func (c *Connector) Invoke(ctx context.Context, request contracts.InvocationRequ
 }
 func (c *Connector) Stream(ctx context.Context, request contracts.InvocationRequest, writer contracts.StreamWriter) error {
 	if request.Request == nil || request.Request.Kind != interaction.RequestChat && request.Request.Kind != interaction.RequestResponses {
-		return errors.New("Anthropic stream requires chat request")
+		return errors.New("anthropic stream requires chat request")
 	}
 	streamRequest := *request.Request
 	streamRequest.Stream = true
@@ -151,7 +151,7 @@ func (c *Connector) NormalizeError(err error) *contracts.UpstreamError {
 }
 func (c *Connector) do(ctx context.Context, body []byte, stream bool) (*http.Response, error) {
 	callCtx := ctx
-	cancel := context.CancelFunc(func() {})
+	var cancel context.CancelFunc
 	if stream {
 		callCtx, cancel = context.WithCancel(ctx)
 	} else {

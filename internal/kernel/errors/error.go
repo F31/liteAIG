@@ -36,7 +36,7 @@ func StatusForCode(code string) int {
 		return http.StatusForbidden
 	case "INVALID_REQUEST", "UNSUPPORTED_PARAMETER", "TOOL_SCHEMA_INVALID", "GUARDRAIL_BLOCKED", "OUTPUT_GUARDRAIL_BLOCKED", "TOOL_DLP_BLOCKED":
 		return http.StatusBadRequest
-	case "REQUEST_TOO_LARGE":
+	case "REQUEST_TOO_LARGE", "STREAM_TOO_LARGE":
 		return http.StatusRequestEntityTooLarge
 	case "RATE_LIMITED", "BUDGET_EXCEEDED", "BUDGET_BLOCKED", "A2A_TASK_LIMIT":
 		return http.StatusTooManyRequests
@@ -44,7 +44,7 @@ func StatusForCode(code string) int {
 		return http.StatusNotFound
 	case "REQUIRE_APPROVAL", "A2A_TASK_IN_PROGRESS":
 		return http.StatusConflict
-	case "NO_ELIGIBLE_DEPLOYMENT", "CIRCUIT_OPEN", "STREAMING_UNSUPPORTED", "LEASE_BUSY", "DRAINING":
+	case "NO_ELIGIBLE_DEPLOYMENT", "CIRCUIT_OPEN", "STREAMING_UNSUPPORTED", "LEASE_BUSY", "DRAINING", "GATEWAY_OVERLOADED":
 		return http.StatusServiceUnavailable
 	case "upstream_http_error", "upstream_transport_error":
 		return http.StatusBadGateway

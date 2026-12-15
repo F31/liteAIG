@@ -47,6 +47,7 @@ const a2aPushTimeout = 5 * time.Second
 const (
 	a2aPushDefaultMaxAttempts = 3
 	a2aPushBatchSize          = 25
+	a2aPushFinalizeTimeout    = 5 * time.Second
 )
 
 // serveA2ARelay runs one normalized inbound A2A message through the Core and
@@ -343,7 +344,12 @@ func (s *Server) DrainA2APushOutbox(ctx context.Context) {
 		}
 		ok, reason := s.sendA2APush(ctx, delivery)
 		if ok {
-			if err := s.cfg.A2APushOutbox.MarkDelivered(ctx, delivery.ID); err != nil {
+			// The callback already succeeded; finish the durable state transition
+			// even if shutdown canceled ctx during finalization.
+			markCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a2aPushFinalizeTimeout)
+			err := s.cfg.A2APushOutbox.MarkDelivered(markCtx, delivery.ID)
+			cancel()
+			if err != nil {
 				s.logf("a2a push failed: mark delivered")
 			}
 			continue

@@ -115,7 +115,12 @@ func TestA2APushWorkerTwoRacingWorkersDeliverExactlyOnce(t *testing.T) {
 	go workerB.run(ctx, 20*time.Millisecond, func(ctx context.Context) error { serverB.DrainA2APushOutbox(ctx); return nil })
 
 	deadline := time.Now().Add(10 * time.Second)
-	for hits.Load() < deliveries && time.Now().Before(deadline) {
+	for time.Now().Before(deadline) {
+		if hits.Load() >= deliveries {
+			if summary, summaryErr := store.A2APushOutbox.Summary(context.Background(), tenant); summaryErr == nil && summary.Delivered == deliveries {
+				break
+			}
+		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	cancel()

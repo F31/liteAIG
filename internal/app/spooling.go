@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,31 +19,53 @@ import (
 // idempotent by request id). In soft mode spool pressure never fails the
 // request; the accounting event degrades instead.
 type spoolAccounting struct {
-	direct   accounting.Repository
-	spool    accounting.Spool
-	registry *runtime.ActiveRegistry
+	direct      accounting.Repository
+	spool       accounting.Spool
+	registry    *runtime.ActiveRegistry
+	pressure    *accounting.SpoolPressureReporter
+	defaultMode string
+}
+
+func newSpoolAccounting(direct accounting.Repository, spoolHandle accounting.Spool, registry *runtime.ActiveRegistry, pressure *accounting.SpoolPressureReporter, defaultMode string) *spoolAccounting {
+	return &spoolAccounting{direct: direct, spool: spoolHandle, registry: registry, pressure: pressure, defaultMode: defaultMode}
+}
+
+func (r *spoolAccounting) spoolPolicyFor(facts accounting.Facts) (accounting.SpoolPolicy, bool) {
+	if snapshot, ok := r.registry.TenantByID(facts.TenantID); ok {
+		policy := snapshot.SpoolPolicy()
+		if policy.Mode == "hard" || policy.Mode == "soft" {
+			return accounting.SpoolPolicy{
+				Mode:              policy.Mode,
+				WarnThreshold:     policy.WarnThreshold,
+				CriticalThreshold: policy.CriticalThreshold,
+				HardThreshold:     policy.HardThreshold,
+				QuotaBytes:        policy.QuotaBytes,
+			}, true
+		}
+	}
+	switch r.defaultMode {
+	case "hard", "soft":
+		return accounting.SpoolPolicy{Mode: r.defaultMode, WarnThreshold: 0.7, CriticalThreshold: 0.9, HardThreshold: 1.0}, true
+	default:
+		return accounting.SpoolPolicy{}, false
+	}
 }
 
 func (r *spoolAccounting) Finalize(ctx context.Context, facts accounting.Facts) (bool, error) {
-	snapshot, ok := r.registry.TenantByID(facts.TenantID)
+	spoolPolicy, ok := r.spoolPolicyFor(facts)
 	if !ok {
 		return r.direct.Finalize(ctx, facts)
 	}
-	policy := snapshot.SpoolPolicy()
-	if policy.Mode != "hard" && policy.Mode != "soft" {
-		return r.direct.Finalize(ctx, facts)
-	}
-	spoolPolicy := accounting.SpoolPolicy{
-		Mode:              policy.Mode,
-		WarnThreshold:     policy.WarnThreshold,
-		CriticalThreshold: policy.CriticalThreshold,
-		HardThreshold:     policy.HardThreshold,
-		QuotaBytes:        policy.QuotaBytes,
-	}
 	repo := accounting.NewSpoolRepository(r.spool, spoolPolicy)
 	created, err := repo.Finalize(ctx, facts)
-	if err != nil && policy.Mode == "soft" && (errors.Is(err, accounting.ErrSpoolUnavailable) || errors.Is(err, accounting.ErrSpoolFull)) {
-		return true, nil
+	if r.pressure != nil {
+		r.pressure.Record(ctx, facts, spoolPolicy)
+	}
+	if err != nil && spoolPolicy.Mode == "soft" && (errors.Is(err, accounting.ErrSpoolUnavailable) || errors.Is(err, accounting.ErrSpoolFull)) {
+		if r.pressure != nil {
+			r.pressure.Failure(ctx, facts, err)
+		}
+		return false, nil
 	}
 	return created, err
 }
@@ -80,3 +103,30 @@ func liteDataPath(dsn string) (string, bool) {
 
 // spoolDrainTimeout bounds the final spool flush on shutdown.
 const spoolDrainTimeout = 10 * time.Second
+
+func normalizeAccountingSpoolDefaultMode(value string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "direct":
+		return "direct", nil
+	case "soft":
+		return "soft", nil
+	case "hard":
+		return "hard", nil
+	default:
+		return "", errors.New("accounting spool default mode must be direct, soft, or hard")
+	}
+}
+
+// accountingSpoolLocation resolves the durable accounting WAL directory.
+// An explicit override enables the spool for Postgres/remote databases too;
+// otherwise file-backed SQLite locates it beside the database file.
+func accountingSpoolLocation(dsn, override string) (string, bool) {
+	if value := strings.TrimSpace(override); value != "" {
+		return filepath.Clean(value), true
+	}
+	dbPath, ok := liteDataPath(dsn)
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(filepath.Dir(dbPath), "liteaig-spool", "accounting"), true
+}

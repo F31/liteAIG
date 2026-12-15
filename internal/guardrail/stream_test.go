@@ -2,6 +2,7 @@ package guardrail
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -94,4 +95,75 @@ func TestBufferedStreamGuardReleasesAtBoundary(t *testing.T) {
 	if !release || result.Content != "value [redacted]." {
 		t.Fatalf("buffered result = %+v release=%t", result, release)
 	}
+}
+
+type evaluateFunc func(context.Context, ExternalRequest) (ExternalResult, error)
+
+func (f evaluateFunc) Evaluate(ctx context.Context, request ExternalRequest) (ExternalResult, error) {
+	return f(ctx, request)
+}
+
+func TestShadowGuardDetachesRequestCancellation(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	ctxErr := make(chan error, 1)
+	guard := NewShadowGuard(evaluateFunc(func(ctx context.Context, _ ExternalRequest) (ExternalResult, error) {
+		close(started)
+		<-release
+		ctxErr <- ctx.Err()
+		return ExternalResult{}, nil
+	}), ExternalFailOpen, nil)
+	requestCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	guard.Submit(requestCtx, ExternalRequest{ContentHash: "h"}, "released")
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("shadow evaluation did not start")
+	}
+	close(release)
+	select {
+	case err := <-ctxErr:
+		if err != nil {
+			t.Fatalf("shadow evaluation inherited canceled request context: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shadow evaluation did not finish")
+	}
+	guard.Stop()
+}
+
+func TestShadowGuardBoundsConcurrencyAndFailClosedOnOverload(t *testing.T) {
+	started := make(chan struct{}, shadowMaxConcurrent)
+	release := make(chan struct{})
+	var once sync.Once
+	guard := NewShadowGuard(evaluateFunc(func(context.Context, ExternalRequest) (ExternalResult, error) {
+		started <- struct{}{}
+		<-release
+		return ExternalResult{}, nil
+	}), ExternalFailClosed, func(retroactive bool) {
+		if !retroactive {
+			t.Error("overload must be reported as retroactive")
+		}
+	})
+	t.Cleanup(func() {
+		once.Do(func() { close(release) })
+		guard.Stop()
+	})
+	for i := 0; i < shadowMaxConcurrent; i++ {
+		guard.Submit(context.Background(), ExternalRequest{ContentHash: "h"}, "released")
+	}
+	for i := 0; i < shadowMaxConcurrent; i++ {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("bounded shadow workers did not start")
+		}
+	}
+	// The next evaluation cannot be scheduled; fail-closed stops further output.
+	guard.Submit(context.Background(), ExternalRequest{ContentHash: "h"}, "released")
+	if guard.Allow() {
+		t.Fatal("fail-closed shadow overload did not stop output")
+	}
+	once.Do(func() { close(release) })
 }

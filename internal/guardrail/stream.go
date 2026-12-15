@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/F31/liteAIG/internal/guardrail/builtin"
 )
@@ -95,10 +96,16 @@ func (g *BufferedStreamGuard) Flush() builtin.Result {
 // ShadowGuard is Layer 3: it evaluates already-released content against an
 // External Guardrail asynchronously, never on the delivery path. A late
 // violation stops further output and reports a retroactive disposition.
+const (
+	shadowMaxConcurrent = 4
+	shadowEvalTimeout   = 5 * time.Second
+)
+
 type ShadowGuard struct {
 	provider ExternalProvider
 	failMode ExternalFailMode
 	observe  func(retroactive bool)
+	slots    chan struct{}
 	mu       sync.Mutex
 	stopped  bool
 	stop     chan struct{}
@@ -111,13 +118,25 @@ func NewShadowGuard(provider ExternalProvider, failMode ExternalFailMode, observ
 	if failMode == "" {
 		failMode = ExternalFailOpen
 	}
-	return &ShadowGuard{provider: provider, failMode: failMode, observe: observe, stop: make(chan struct{})}
+	return &ShadowGuard{provider: provider, failMode: failMode, observe: observe, slots: make(chan struct{}, shadowMaxConcurrent), stop: make(chan struct{})}
 }
 
 // Submit sends already-released content for async evaluation. It never blocks
-// the caller on the provider.
+// the caller on the provider and bounds concurrent evaluations. Evaluation uses
+// a detached context so a completed stream request does not cancel its audit.
 func (g *ShadowGuard) Submit(ctx context.Context, request ExternalRequest, released string) {
+	select {
+	case g.slots <- struct{}{}:
+	default:
+		// Overloaded fail-closed guards conservatively stop further output;
+		// fail-open/bypass modes drop the optional audit check.
+		if g.failMode == ExternalFailClosed && g.markBlocked() && g.observe != nil {
+			g.observe(true)
+		}
+		return
+	}
 	go func() {
+		defer func() { <-g.slots }()
 		if request.Content == "" {
 			request.Content = released
 		}
@@ -125,7 +144,9 @@ func (g *ShadowGuard) Submit(ctx context.Context, request ExternalRequest, relea
 			sum := sha256.Sum256([]byte(released))
 			request.ContentHash = hex.EncodeToString(sum[:])
 		}
-		result, err := EvaluateExternal(ctx, g.provider, request, g.failMode, nil)
+		evalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shadowEvalTimeout)
+		defer cancel()
+		result, err := EvaluateExternal(evalCtx, g.provider, request, g.failMode, nil)
 		if err != nil {
 			if g.failMode != ExternalFailClosed {
 				return
@@ -136,27 +157,26 @@ func (g *ShadowGuard) Submit(ctx context.Context, request ExternalRequest, relea
 		if !result.Blocked {
 			return
 		}
-		g.mu.Lock()
-		alreadyStopped := g.stopped
-		g.stopped = true
-		g.mu.Unlock()
-		if !alreadyStopped {
-			close(g.stop)
-		}
-		if g.observe != nil {
+		if g.markBlocked() && g.observe != nil {
 			g.observe(true)
 		}
 	}()
 }
 
-// Stop signals that the stream ended without a violation.
-func (g *ShadowGuard) Stop() {
+func (g *ShadowGuard) markBlocked() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !g.stopped {
-		g.stopped = true
-		close(g.stop)
+	if g.stopped {
+		return false
 	}
+	g.stopped = true
+	close(g.stop)
+	return true
+}
+
+// Stop signals that the stream ended without a violation.
+func (g *ShadowGuard) Stop() {
+	g.markBlocked()
 }
 
 // Allow reports whether further output may be delivered.

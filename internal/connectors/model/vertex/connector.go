@@ -69,7 +69,7 @@ func New(config Config, client *http.Client, secrets SecretResolver) (*Connector
 		config.BaseURL = "https://" + url.PathEscape(config.Location) + "-aiplatform.googleapis.com"
 	}
 	if !strings.HasPrefix(config.BaseURL, "https://") && !config.AllowInsecureHTTP {
-		return nil, errors.New("Vertex connector requires HTTPS")
+		return nil, errors.New("vertex connector requires HTTPS")
 	}
 	return &Connector{config: config, client: client, secrets: secrets}, nil
 }
@@ -82,7 +82,7 @@ func (c *Connector) rawPredictPath(projectID, model string) string {
 
 func (c *Connector) Invoke(ctx context.Context, request contracts.InvocationRequest) (*contracts.InvocationResponse, error) {
 	if request.Request == nil || request.Request.Kind != interaction.RequestChat && request.Request.Kind != interaction.RequestResponses {
-		return nil, errors.New("Vertex connector requires chat request")
+		return nil, errors.New("vertex connector requires chat request")
 	}
 	body, err := c.encode(request.Request)
 	if err != nil {
@@ -175,7 +175,7 @@ func (c *Connector) do(ctx context.Context, model string, body []byte) (*http.Re
 	}
 	if projectID == "" {
 		cancel()
-		return nil, errors.New("Vertex project id is required")
+		return nil, errors.New("vertex project id is required")
 	}
 	key, err := vertextoken.ParsePrivateKey([]byte(account.PrivateKey))
 	if err != nil {

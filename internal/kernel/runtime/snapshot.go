@@ -234,6 +234,9 @@ type GuardrailRule struct {
 type GuardrailPolicy struct {
 	Mode          string
 	SecurityEpoch int64
+	// ShadowPercent runs a deterministic tenant/project slice in shadow mode
+	// while the rest enforce. It supports gradual guardrail rollout/canary.
+	ShadowPercent int
 	Rules         []GuardrailRule
 	Judge         GuardrailJudge
 	Groundedness  GuardrailGroundedness
@@ -738,6 +741,20 @@ func (r *ActiveRegistry) HasAnyTenant() bool {
 		return true
 	})
 	return found
+}
+
+// Snapshots returns the currently active tenant snapshots. It is an O(N)
+// control-plane surface for warmup and diagnostics, not a hot-path lookup.
+func (r *ActiveRegistry) Snapshots() []*TenantRuntimeSnapshot {
+	var snapshots []*TenantRuntimeSnapshot
+	r.tenants.Range(func(_, value any) bool {
+		snapshot := value.(*tenantSlot).pointer.Load()
+		if snapshot != nil {
+			snapshots = append(snapshots, snapshot)
+		}
+		return true
+	})
+	return snapshots
 }
 
 // TenantByID finds the active snapshot for a tenant ID. It is O(N) and intended

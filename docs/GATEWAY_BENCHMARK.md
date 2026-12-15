@@ -47,3 +47,23 @@ Standard topology: two `mode=all` replicas sharing **Postgres + Redis coordinati
 Pod-replacement resilience: killing one replica left the surviving replica serving uninterrupted on the shared configuration/key (all state lives in Postgres + Redis); no data-plane interruption was observed.
 
 Standard-tier throughput is lower than the SQLite local smoke because every request persists accounting to Postgres and coordinates via Redis; the Standard numbers above are the production-representative baseline for capacity planning.
+
+## Baseline Regression Gate
+
+Save a JSON report from the reference build, then compare a candidate build with the same
+topology, concurrency, prompt size, and policy configuration:
+
+```sh
+# reference run
+go run ./cmd/loadbench --gateway http://127.0.0.1:18082 --key "$KEY" \
+  --duration 10s --concurrency 8 --prompt-bytes 4096 --json --report baseline-chat.json
+
+# candidate run (fails on SLO violations or configured baseline regressions)
+go run ./cmd/loadbench --gateway http://127.0.0.1:18082 --key "$KEY" \
+  --duration 10s --concurrency 8 --prompt-bytes 4096 --report candidate-chat.json \
+  --baseline baseline-chat.json --max-rps-drop 5 --max-p99-increase 10 --max-p999-increase 20 --max-ttft-increase 10
+```
+
+Reports include p999 latency, concurrency/prompt settings, and timeout-bounded streaming
+TTFT. Use `--stream` for SSE and repeat the matrix across Memory/Redis coordination,
+guardrail modes, cache hit/miss, middleware on/off, and normal/slow/failing dependencies.

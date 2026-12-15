@@ -53,7 +53,7 @@ func New(config Config, client *http.Client, secrets SecretResolver) (*Connector
 		return nil, errors.New("valid Azure OpenAI base URL is required")
 	}
 	if parsed.Scheme != "https" && !config.AllowInsecureHTTP {
-		return nil, errors.New("Azure OpenAI connector requires HTTPS")
+		return nil, errors.New("azure OpenAI connector requires HTTPS")
 	}
 	if config.SecretRef == "" || config.APIVersion == "" || config.RequestTimeout <= 0 || config.HealthTimeout <= 0 || client == nil || secrets == nil {
 		return nil, errors.New("complete Azure OpenAI connector configuration is required")
@@ -74,7 +74,7 @@ func (c *Connector) chatPath(model string) string {
 
 func (c *Connector) Invoke(ctx context.Context, request contracts.InvocationRequest) (*contracts.InvocationResponse, error) {
 	if request.Request == nil || request.Request.Kind != interaction.RequestChat && request.Request.Kind != interaction.RequestResponses {
-		return nil, errors.New("Azure OpenAI connector requires chat request")
+		return nil, errors.New("azure OpenAI connector requires chat request")
 	}
 	body, err := protocol.EncodeChat(request.Request)
 	if err != nil {
@@ -97,7 +97,7 @@ func (c *Connector) Invoke(ctx context.Context, request contracts.InvocationRequ
 
 func (c *Connector) Stream(ctx context.Context, request contracts.InvocationRequest, writer contracts.StreamWriter) error {
 	if request.Request == nil || request.Request.Kind != interaction.RequestChat && request.Request.Kind != interaction.RequestResponses {
-		return errors.New("Azure OpenAI stream requires chat request")
+		return errors.New("azure OpenAI stream requires chat request")
 	}
 	streamRequest := *request.Request
 	streamRequest.Stream = true
@@ -111,7 +111,7 @@ func (c *Connector) Stream(ctx context.Context, request contracts.InvocationRequ
 		return err
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		if _, overridden := streamRequest.Parameters["stream_options"]; !overridden && retryableStreamOptionsRejection(response) {
+		if _, overridden := streamRequest.Parameters["stream_options"]; !overridden && protocol.RejectsStreamOptions(response) {
 			retryBody, encodeErr := protocol.EncodeChatWithStreamUsage(&streamRequest, false)
 			if encodeErr != nil {
 				return encodeErr
@@ -194,7 +194,7 @@ func (c *Connector) NormalizeError(err error) *contracts.UpstreamError {
 
 func (c *Connector) do(ctx context.Context, path string, body []byte, stream bool) (*http.Response, error) {
 	callCtx := ctx
-	cancel := context.CancelFunc(func() {})
+	var cancel context.CancelFunc
 	if stream {
 		callCtx, cancel = context.WithCancel(ctx)
 	} else {
@@ -224,23 +224,6 @@ func (c *Connector) do(ctx context.Context, path string, body []byte, stream boo
 	}
 	response.Body = &cancelBody{ReadCloser: response.Body, cancel: cancel}
 	return response, nil
-}
-
-func retryableStreamOptionsRejection(response *http.Response) bool {
-	if response == nil || (response.StatusCode != http.StatusBadRequest && response.StatusCode != http.StatusUnprocessableEntity) {
-		return false
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, 4096))
-	_ = response.Body.Close()
-	if err != nil {
-		return false
-	}
-	lower := strings.ToLower(string(body))
-	retry := strings.Contains(lower, "stream_options") || strings.Contains(lower, "include_usage")
-	if !retry {
-		response.Body = io.NopCloser(bytes.NewReader(body))
-	}
-	return retry
 }
 
 func (c *Connector) statusError(response *http.Response) error {

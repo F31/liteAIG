@@ -2,28 +2,16 @@ package coordination
 
 import (
 	"context"
-	"os"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/redis/go-redis/v9"
 )
 
 func newRedisLease(t *testing.T) *RedisLeaseCoordinator {
 	t.Helper()
-	addr := os.Getenv("LITEAIG_TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("LITEAIG_TEST_REDIS_ADDR is not configured")
-	}
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
-	if err := client.FlushDB(context.Background()).Err(); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Unix(1, 0)
 	clock := func() time.Time { return now }
-	return NewRedisLeaseCoordinator(client, clock)
+	return NewRedisLeaseCoordinator(testRedisClient(t), clock)
 }
 
 func TestRedisLeaseConformance(t *testing.T) {
@@ -32,15 +20,7 @@ func TestRedisLeaseConformance(t *testing.T) {
 }
 
 func TestRedisLeaseExpiryRecoversCapacityWithoutRelease(t *testing.T) {
-	addr := os.Getenv("LITEAIG_TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("LITEAIG_TEST_REDIS_ADDR is not configured")
-	}
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
-	if err := client.FlushDB(context.Background()).Err(); err != nil {
-		t.Fatal(err)
-	}
+	client := testRedisClient(t)
 	now := time.Unix(1, 0)
 	coordinator := NewRedisLeaseCoordinator(client, func() time.Time { return now })
 	ctx := context.Background()
@@ -93,15 +73,7 @@ func TestRedisLeaseConcurrentAcquireDoesNotExceedCapacity(t *testing.T) {
 }
 
 func TestRedisLeaseRenewRejectsExpiredLease(t *testing.T) {
-	addr := os.Getenv("LITEAIG_TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("LITEAIG_TEST_REDIS_ADDR is not configured")
-	}
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
-	if err := client.FlushDB(context.Background()).Err(); err != nil {
-		t.Fatal(err)
-	}
+	client := testRedisClient(t)
 	now := time.Unix(1, 0)
 	coordinator := NewRedisLeaseCoordinator(client, func() time.Time { return now })
 	ctx := context.Background()
@@ -121,15 +93,7 @@ func TestRedisLeaseRenewRejectsExpiredLease(t *testing.T) {
 }
 
 func TestRedisLeaseCleanupRemovesExpired(t *testing.T) {
-	addr := os.Getenv("LITEAIG_TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("LITEAIG_TEST_REDIS_ADDR is not configured")
-	}
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
-	if err := client.FlushDB(context.Background()).Err(); err != nil {
-		t.Fatal(err)
-	}
+	client := testRedisClient(t)
 	now := time.Unix(1, 0)
 	coordinator := NewRedisLeaseCoordinator(client, func() time.Time { return now })
 	ctx := context.Background()

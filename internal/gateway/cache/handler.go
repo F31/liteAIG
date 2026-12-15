@@ -64,6 +64,10 @@ func Cacheable(request *interaction.UnifiedRequest, policy runtime.CachePolicy) 
 // Key builds the scoped cache key string for a request.
 func Key(request *kernel.RequestContext, policy runtime.CachePolicy) string {
 	normalized, _ := json.Marshal(request.Request)
+	return keyForNormalized(request, policy, normalized)
+}
+
+func keyForNormalized(request *kernel.RequestContext, policy runtime.CachePolicy, normalized []byte) string {
 	return cache.Key{
 		TenantID:          request.TenantID(),
 		ProjectID:         request.ProjectID(),
@@ -90,7 +94,9 @@ func (h Handler) Handle(ctx context.Context, request *kernel.RequestContext) (pi
 	if !Cacheable(request.Request, policy) {
 		return pipeline.Continue, nil
 	}
-	key := Key(request, policy)
+	normalized, _ := json.Marshal(request.Request)
+	request.CacheNormalizedRequest = normalized
+	key := keyForNormalized(request, policy, normalized)
 	entry, err := h.Store.Get(ctx, key)
 	if err == nil {
 		var response interaction.UnifiedResponse

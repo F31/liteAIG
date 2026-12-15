@@ -2,7 +2,6 @@ package accounting
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/F31/liteAIG/internal/kernel/contracts"
@@ -164,61 +163,6 @@ func (f *Flusher) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			_, _ = f.RunOnce(ctx)
-		}
-	}
-}
-
-// DurableFinalizer wraps a Finalizer whose repository is a SpoolRepository and
-// applies accounting fail modes plus pressure alerting around the finalize call.
-type DurableFinalizer struct {
-	finalizer *Finalizer
-	spool     Spool
-	policy    SpoolPolicy
-	metrics   SpoolMetrics
-	sink      contracts.EventSink
-	clock     contracts.Clock
-}
-
-// NewDurableFinalizer builds a durable finalizer.
-func NewDurableFinalizer(finalizer *Finalizer, spool Spool, policy SpoolPolicy, metrics SpoolMetrics, sink contracts.EventSink, clock contracts.Clock) *DurableFinalizer {
-	return &DurableFinalizer{finalizer: finalizer, spool: spool, policy: policy, metrics: metrics, sink: sink, clock: clock}
-}
-
-// Finalize finalizes the request through the spool-backed repository and applies
-// soft-accounting degradation plus spool pressure alerts.
-func (d *DurableFinalizer) Finalize(ctx context.Context, facts Facts) (Result, error) {
-	result, err := d.finalizer.Finalize(ctx)
-	d.recordPressure(ctx, facts)
-	if err != nil && (errors.Is(err, ErrSpoolUnavailable) || errors.Is(err, ErrSpoolFull)) && d.policy.Mode == "soft" {
-		severity := "critical"
-		kind := "accounting.spool.unavailable"
-		if errors.Is(err, ErrSpoolFull) {
-			kind = "accounting.spool.full"
-		}
-		_ = d.sink.Emit(ctx, contracts.DomainEvent{ID: facts.UsageEventID + ".spool", Kind: kind, OccurredAt: d.clock.Now(), TenantID: facts.TenantID, ProjectID: facts.ProjectID, RequestID: facts.RequestID, Attributes: map[string]string{"mode": "soft", "severity": severity}})
-		return result, nil
-	}
-	return result, err
-}
-
-func (d *DurableFinalizer) recordPressure(ctx context.Context, facts Facts) {
-	stats, err := d.spool.Stats(ctx)
-	if err != nil {
-		return
-	}
-	if d.metrics != nil {
-		d.metrics.RecordSpoolUsage(stats.Events, stats.Bytes, stats.OldestAge)
-	}
-	pressure := ClassifySpoolPressure(ratioFor(d.policy, stats.Events, stats.Bytes), d.policy)
-	if pressure == SpoolWarn || pressure == SpoolCritical {
-		kind := "accounting.spool.warning"
-		severity := "warning"
-		if pressure == SpoolCritical {
-			kind = "accounting.spool.critical"
-			severity = "critical"
-		}
-		if d.sink != nil {
-			_ = d.sink.Emit(ctx, contracts.DomainEvent{ID: facts.UsageEventID + ".pressure", Kind: kind, OccurredAt: d.clock.Now(), TenantID: facts.TenantID, ProjectID: facts.ProjectID, RequestID: facts.RequestID, Attributes: map[string]string{"severity": severity, "mode": d.policy.Mode}})
 		}
 	}
 }

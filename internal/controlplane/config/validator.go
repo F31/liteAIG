@@ -449,6 +449,9 @@ func validateCachePolicy(policy CachePolicy, add func(code, path string, params 
 }
 
 func validateGuardrailPolicy(policy GuardrailPolicy, add func(code, path string, params map[string]string)) {
+	if policy.ShadowPercent < 0 || policy.ShadowPercent > 100 {
+		add("guardrail_policy_invalid", "/guardrail/shadow_percent", nil)
+	}
 	if policy.Judge.Enabled {
 		// The judge is an LLM call, so it needs a model to route to and a
 		// valid failure action (block drops the response, mark only records).

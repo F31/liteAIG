@@ -22,15 +22,18 @@ type streamCollector struct {
 	restorer      *gatewayguardrail.StreamRestorer
 	toolRestorers map[int]*gatewayguardrail.StreamRestorer
 	started       time.Time
+	budget        *streamBudget
 
-	mu         sync.Mutex
-	ttft       time.Duration
-	responseID string
-	model      string
-	content    strings.Builder
-	stopReason string
-	usage      *interaction.UnifiedUsage
-	final      bool
+	mu            sync.Mutex
+	reservedBytes int64
+	releaseOnce   sync.Once
+	ttft          time.Duration
+	responseID    string
+	model         string
+	content       strings.Builder
+	stopReason    string
+	usage         *interaction.UnifiedUsage
+	final         bool
 }
 
 func newStreamCollector(out contracts.StreamWriter, gr *gatewayguardrail.StreamGuard, started time.Time) *streamCollector {
@@ -47,6 +50,9 @@ func (c *streamCollector) TTFT() time.Duration {
 
 func (c *streamCollector) WriteChunk(ctx context.Context, chunk contracts.StreamChunk) error {
 	event := chunk.Event
+	if err := c.reserveStreamBytes(event); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	if event.ID != "" {
 		c.responseID = event.ID
@@ -134,6 +140,36 @@ func (c *streamCollector) WriteChunk(ctx context.Context, chunk contracts.Stream
 		return c.out.WriteChunk(ctx, rewritten)
 	}
 	return nil
+}
+
+func (c *streamCollector) reserveStreamBytes(event interaction.StreamEvent) error {
+	if c.budget == nil {
+		return nil
+	}
+	n := int64(len(event.Delta))
+	for _, delta := range event.ToolCallDeltas {
+		n += int64(len(delta.Arguments))
+	}
+	if n <= 0 {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.budget.acquire(&c.reservedBytes, n)
+}
+
+// Close releases the stream's reservation from the shared byte budget. It is
+// idempotent and called after the request finishes all post-stream stages.
+func (c *streamCollector) Close() {
+	if c == nil || c.budget == nil {
+		return
+	}
+	c.releaseOnce.Do(func() {
+		c.mu.Lock()
+		reserved := c.reservedBytes
+		c.mu.Unlock()
+		c.budget.release(reserved)
+	})
 }
 
 // Response assembles the unified response from the collected events.

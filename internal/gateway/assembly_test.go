@@ -35,7 +35,7 @@ func TestPipelineAssemblyComposesAllStages(t *testing.T) {
 		}),
 		InputGuardrail: func() pipeline.Handler {
 			engine, _ := builtin.New(builtin.Policy{})
-			return guardrail.Handler{Engine: engine}
+			return guardrail.Handler{Policy: guardrail.NewPolicyFromEngine(engine)}
 		}(),
 		PolicyCostPreflight: gatewaycache.Handler{Store: store},
 		Resolution: pipeline.HandlerFunc(func(context.Context, *kernel.RequestContext) (pipeline.Directive, error) {
@@ -48,7 +48,7 @@ func TestPipelineAssemblyComposesAllStages(t *testing.T) {
 		}),
 		OutputStreamGuardrail: func() pipeline.Handler {
 			engine, _ := builtin.New(builtin.Policy{})
-			return guardrail.Handler{Engine: engine, Output: true}
+			return guardrail.Handler{Policy: guardrail.NewPolicyFromEngine(engine), Output: true}
 		}(),
 		AccountingAndTelemetry: pipeline.HandlerFunc(func(context.Context, *kernel.RequestContext) (pipeline.Directive, error) {
 			accountingCalls.Add(1)

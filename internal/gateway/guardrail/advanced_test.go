@@ -14,7 +14,7 @@ import (
 func advancedOutputHandler(action string) Handler {
 	engine, _ := builtin.New(builtin.Policy{})
 	return Handler{
-		Engine: engine, Output: true, IDs: ids{}, Clock: clock{},
+		Policy: NewPolicyFromEngine(engine), Output: true, IDs: ids{}, Clock: clock{},
 		Groundedness:   groundedness.NewOverlapChecker(0.5),
 		Judge:          judge.NewMockJudge([]string{"dangerous"}),
 		Action:         action,
@@ -67,7 +67,7 @@ func TestAdvancedRetroactiveDoesNotBlock(t *testing.T) {
 
 func TestAdvancedUnconfiguredStageUnchanged(t *testing.T) {
 	engine, _ := builtin.New(builtin.Policy{})
-	handler := Handler{Engine: engine, Output: true}
+	handler := Handler{Policy: NewPolicyFromEngine(engine), Output: true}
 	request := advancedRequest("on the contrary, the sky is green", "the sky is blue and clear")
 	if _, err := handler.Handle(context.Background(), request); err != nil {
 		t.Fatalf("unconfigured stage must not block: %v", err)

@@ -42,7 +42,7 @@ func TestWriteLedgerMetricsAggregatesTokenSamples(t *testing.T) {
 func scrapeMetrics(t *testing.T, store *sqlrepo.Store) *httptest.ResponseRecorder {
 	t.Helper()
 	engine := webkit.New()
-	engine.Handle("GET /metrics", liteMetrics(store))
+	engine.Handle("GET /metrics", liteMetrics(store, nil))
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)

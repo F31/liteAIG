@@ -43,7 +43,7 @@ func (s *sink) Emit(_ context.Context, event contracts.DomainEvent) error {
 func TestGuardrailEnforcementDoesNotDependOnSink(t *testing.T) {
 	engine, _ := builtin.New(builtin.Policy{Rules: []builtin.Rule{{ID: "secret", Kind: "keyword", Pattern: "secret", Action: "redact"}}})
 	sink := &sink{}
-	handler := Handler{Engine: engine, Sink: sink, IDs: ids{}, Clock: clock{}}
+	handler := Handler{Policy: NewPolicyFromEngine(engine), Sink: sink, IDs: ids{}, Clock: clock{}}
 	request := &kernel.RequestContext{RequestID: "r", Interaction: &interaction.Context{TenantID: "t", ProjectID: "p"}, Request: &interaction.UnifiedRequest{Chat: &interaction.ChatPayload{Messages: []interaction.Message{{Role: "user", Content: "a secret"}}}}}
 	if _, err := handler.Handle(context.Background(), request); err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestGuardrailEnforcementDoesNotDependOnSink(t *testing.T) {
 func TestGuardrailPersistsRedactedSecurityEvent(t *testing.T) {
 	engine, _ := builtin.New(builtin.Policy{Rules: []builtin.Rule{{ID: "pii", Kind: "pii", Pattern: `[0-9]{3}-[0-9]{2}`, Action: "redact"}}})
 	store := &securityStore{}
-	handler := Handler{Engine: engine, SecurityEvents: store, IDs: ids{}, Clock: clock{}}
+	handler := Handler{Policy: NewPolicyFromEngine(engine), SecurityEvents: store, IDs: ids{}, Clock: clock{}}
 	request := &kernel.RequestContext{RequestID: "r", Interaction: &interaction.Context{TenantID: "t", ProjectID: "p"}, Request: &interaction.UnifiedRequest{Chat: &interaction.ChatPayload{Messages: []interaction.Message{{Role: "user", Content: "value 123-45"}}}}}
 	if _, err := handler.Handle(context.Background(), request); err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestGuardrailPersistsRedactedSecurityEvent(t *testing.T) {
 
 func TestToolResultIsUntrustedAndReGuardrailed(t *testing.T) {
 	engine, _ := builtin.New(builtin.Policy{Rules: []builtin.Rule{{ID: "secret", Kind: "keyword", Pattern: "secret", Action: "redact"}}})
-	handler := Handler{Engine: engine, Output: true}
+	handler := Handler{Policy: NewPolicyFromEngine(engine), Output: true}
 	request := &kernel.RequestContext{Interaction: &interaction.Context{TenantID: "t", ProjectID: "p"}, Response: &interaction.UnifiedResponse{ToolResult: &interaction.ToolResult{Name: "tool", Content: "secret value"}}}
 	if _, err := handler.Handle(context.Background(), request); err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func TestToolResultIsUntrustedAndReGuardrailed(t *testing.T) {
 
 func TestFileUploadInputIsGuardrailed(t *testing.T) {
 	engine, _ := builtin.New(builtin.Policy{Rules: []builtin.Rule{{ID: "secret", Kind: "keyword", Pattern: "secret", Action: "redact"}}})
-	handler := Handler{Engine: engine, Sink: &sink{}, IDs: ids{}, Clock: clock{}}
+	handler := Handler{Policy: NewPolicyFromEngine(engine), Sink: &sink{}, IDs: ids{}, Clock: clock{}}
 	request := &kernel.RequestContext{RequestID: "r", Interaction: &interaction.Context{TenantID: "t", ProjectID: "p"}, Request: &interaction.UnifiedRequest{Kind: interaction.RequestFile, File: &interaction.FilePayload{Operation: "upload", Data: []byte(`{"body":"secret"}`)}}}
 	if _, err := handler.Handle(context.Background(), request); err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestFileUploadInputIsGuardrailed(t *testing.T) {
 
 func TestFileUploadInputBlockStopsBatchArtifact(t *testing.T) {
 	engine, _ := builtin.New(builtin.Policy{Rules: []builtin.Rule{{ID: "forbidden", Kind: "keyword", Pattern: "forbidden", Action: "block"}}})
-	handler := Handler{Engine: engine, Sink: &sink{}, IDs: ids{}, Clock: clock{}}
+	handler := Handler{Policy: NewPolicyFromEngine(engine), Sink: &sink{}, IDs: ids{}, Clock: clock{}}
 	request := &kernel.RequestContext{RequestID: "r", Interaction: &interaction.Context{TenantID: "t", ProjectID: "p"}, Request: &interaction.UnifiedRequest{Kind: interaction.RequestFile, File: &interaction.FilePayload{Operation: "upload", Data: []byte("forbidden")}}}
 	if _, err := handler.Handle(context.Background(), request); err == nil {
 		t.Fatal("blocked file upload returned nil error")

@@ -113,3 +113,25 @@ func TestFinalizerReleasesReservationWhenPersistenceFails(t *testing.T) {
 		t.Fatalf("releases=%d, want 1 (reservation must not leak)", got)
 	}
 }
+
+func TestFinalizerReconcilesActualUsageWhenPersistenceFails(t *testing.T) {
+	repository := &failingStore{fail: errors.New("db down")}
+	budget := &budgetCalls{}
+	actual := int64(7)
+	finalizer, err := NewFinalizer(FinalizerConfig{Timeout: time.Second}, repository, budget, nil, Facts{
+		UsageEventID: "u", RequestID: "r", TenantID: "t", ProjectID: "p", LogicalModel: "m", Outcome: "success",
+		CompletedAt: time.Unix(1, 0), BudgetPolicyID: "b", ReservationID: "x", ActualTokens: &actual,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := finalizer.Finalize(context.Background()); err == nil {
+		t.Fatal("Finalize should surface the persistence error")
+	}
+	if got := budget.reconciles.Load(); got != 1 {
+		t.Fatalf("reconciles=%d, want 1 (actual spend must settle despite persistence failure)", got)
+	}
+	if got := budget.releases.Load(); got != 0 {
+		t.Fatalf("releases=%d, want 0", got)
+	}
+}

@@ -52,9 +52,14 @@ type Meta struct {
 
 // Registration is the allowlist entry for one named hook.
 type Registration struct {
-	Name         string
-	Timeout      time.Duration // <=0 uses the 2s default
-	FailMode     FailMode      // empty defaults to fail_closed
+	Name    string
+	Timeout time.Duration // <=0 uses the 2s default
+	// FailMode empty defaults to fail_closed.
+	FailMode FailMode
+	// ReadOnly declares that the hook(s) never mutate the request/response.
+	// Read-only hooks receive the shared payload without a JSON deep clone; a
+	// hook that mutates despite this flag violates its contract.
+	ReadOnly     bool
 	RequestHook  RequestHook
 	ResponseHook ResponseHook
 }
@@ -74,6 +79,7 @@ type boundHook struct {
 	name         string
 	timeout      time.Duration
 	failMode     FailMode
+	readOnly     bool
 	requestHook  RequestHook
 	responseHook ResponseHook
 }
@@ -119,7 +125,7 @@ func NewChain(registrations []Registration) (*Chain, error) {
 		if mode != FailOpen && mode != FailClosed {
 			return nil, fmt.Errorf("middleware %q has invalid fail mode %q", name, mode)
 		}
-		hook := boundHook{name: name, timeout: timeout, failMode: mode, requestHook: registration.RequestHook, responseHook: registration.ResponseHook}
+		hook := boundHook{name: name, timeout: timeout, failMode: mode, readOnly: registration.ReadOnly, requestHook: registration.RequestHook, responseHook: registration.ResponseHook}
 		if hook.requestHook != nil {
 			chain.requests = append(chain.requests, hook)
 		}
@@ -142,14 +148,15 @@ func (c *Chain) Request(ctx context.Context, meta Meta, request *interaction.Uni
 	if c == nil || len(c.requests) == 0 || request == nil {
 		return request, nil
 	}
-	current, err := cloneRequest(request)
-	if err != nil {
-		return nil, err
-	}
+	current := request
 	for _, hook := range c.requests {
-		candidate, err := cloneRequest(current)
-		if err != nil {
-			return nil, err
+		candidate := current
+		if !hook.readOnly {
+			var err error
+			candidate, err = cloneJSON(current)
+			if err != nil {
+				return nil, err
+			}
 		}
 		reason, err := invoke(ctx, hook.timeout, func(hookCtx context.Context) error {
 			return hook.requestHook.OnRequest(hookCtx, meta, candidate)
@@ -171,14 +178,15 @@ func (c *Chain) Response(ctx context.Context, meta Meta, response *interaction.U
 	if c == nil || len(c.responses) == 0 || response == nil {
 		return response, nil
 	}
-	current, err := cloneResponse(response)
-	if err != nil {
-		return nil, err
-	}
+	current := response
 	for _, hook := range c.responses {
-		candidate, err := cloneResponse(current)
-		if err != nil {
-			return nil, err
+		candidate := current
+		if !hook.readOnly {
+			var err error
+			candidate, err = cloneJSON(current)
+			if err != nil {
+				return nil, err
+			}
 		}
 		reason, err := invoke(ctx, hook.timeout, func(hookCtx context.Context) error {
 			return hook.responseHook.OnResponse(hookCtx, meta, candidate)
@@ -244,24 +252,12 @@ func invoke(ctx context.Context, timeout time.Duration, run func(context.Context
 	}
 }
 
-func cloneRequest(request *interaction.UnifiedRequest) (*interaction.UnifiedRequest, error) {
-	data, err := json.Marshal(request)
+func cloneJSON[T any](value *T) (*T, error) {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
 	}
-	var cloned interaction.UnifiedRequest
-	if err := json.Unmarshal(data, &cloned); err != nil {
-		return nil, err
-	}
-	return &cloned, nil
-}
-
-func cloneResponse(response *interaction.UnifiedResponse) (*interaction.UnifiedResponse, error) {
-	data, err := json.Marshal(response)
-	if err != nil {
-		return nil, err
-	}
-	var cloned interaction.UnifiedResponse
+	var cloned T
 	if err := json.Unmarshal(data, &cloned); err != nil {
 		return nil, err
 	}

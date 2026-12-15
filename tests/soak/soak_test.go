@@ -30,7 +30,7 @@ func TestPhase1SoakHarness(t *testing.T) {
 	var ledger coordination.BudgetLedger
 	var leases coordination.LeaseCoordinator
 	if addr := os.Getenv("LITEAIG_TEST_REDIS_ADDR"); addr != "" {
-		client := redis.NewClient(&redis.Options{Addr: addr})
+		client := redis.NewClient(&redis.Options{Addr: addr, DB: 14})
 		defer client.Close()
 		if err := client.FlushDB(context.Background()).Err(); err != nil {
 			t.Fatal(err)

@@ -150,8 +150,9 @@ func TestCompileProjectPolicyOverridesTenantDefaults(t *testing.T) {
 func TestCompileGuardrailJudgeIntoSnapshot(t *testing.T) {
 	document := validConfig()
 	document.Guardrail = GuardrailPolicy{
-		Judge:        GuardrailJudge{Enabled: true, Model: "gpt-4o-mini", Action: "block"},
-		Groundedness: GuardrailGroundedness{Enabled: true, MinOverlap: 0.3},
+		ShadowPercent: 35,
+		Judge:         GuardrailJudge{Enabled: true, Model: "gpt-4o-mini", Action: "block"},
+		Groundedness:  GuardrailGroundedness{Enabled: true, MinOverlap: 0.3},
 	}
 	snapshot, err := Compile(document, 1, time.Unix(1, 0))
 	if err != nil {
@@ -163,6 +164,9 @@ func TestCompileGuardrailJudgeIntoSnapshot(t *testing.T) {
 	}
 	if !policy.Groundedness.Enabled || policy.Groundedness.MinOverlap != 0.3 {
 		t.Fatalf("compiled groundedness = %+v", policy.Groundedness)
+	}
+	if policy.ShadowPercent != 35 {
+		t.Fatalf("compiled shadow percent = %d", policy.ShadowPercent)
 	}
 }
 

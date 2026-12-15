@@ -140,12 +140,7 @@ func (u UnifiedRequest) MarshalJSON() ([]byte, error) {
 		Tool         *ToolPayload               `json:"Tool"`
 		Parameters   map[string]json.RawMessage `json:"Parameters"`
 	}
-	return json.Marshal(requestJSON{
-		Kind: u.Kind, Model: u.Model, Stream: u.Stream, Metadata: u.Metadata,
-		SessionID: u.SessionID, TaskID: u.TaskID, RootTaskID: u.RootTaskID,
-		ParentTaskID: u.ParentTaskID, Chat: u.Chat, Responses: u.Responses,
-		Embedding: u.Embedding, Rerank: u.Rerank, Audio: u.Audio, Batch: u.Batch, File: u.File, Tool: u.Tool, Parameters: u.Parameters,
-	})
+	return json.Marshal(requestJSON(u))
 }
 
 func (u *UnifiedRequest) UnmarshalJSON(data []byte) error {
@@ -250,10 +245,7 @@ func (m Message) MarshalJSON() ([]byte, error) {
 		CacheControl string        `json:"CacheControl"`
 		Parts        []ContentPart `json:"Parts,omitempty"`
 	}
-	return json.Marshal(messageJSON{
-		Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID,
-		ToolCalls: m.ToolCalls, CacheControl: m.CacheControl, Parts: m.Parts,
-	})
+	return json.Marshal(messageJSON(m))
 }
 
 func (m *Message) UnmarshalJSON(data []byte) error {

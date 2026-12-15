@@ -1037,7 +1037,6 @@ type sseWriter struct {
 	w         http.ResponseWriter
 	flusher   http.Flusher
 	enc       streamFrameEncoder
-	model     string
 	finalSent bool
 	failed    bool
 }

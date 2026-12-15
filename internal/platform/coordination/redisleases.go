@@ -2,7 +2,6 @@ package coordination
 
 import (
 	"context"
-	"math"
 	"strconv"
 	"time"
 
@@ -111,8 +110,3 @@ func (r *RedisLeaseCoordinator) Cleanup(ctx context.Context, scope string) error
 }
 
 var _ LeaseCoordinator = (*RedisLeaseCoordinator)(nil)
-
-// leaseKeyTTL returns the bounded key TTL used by acquire/renew (kept here for docs).
-func leaseKeyTTL(expiresAt, now int64) int64 {
-	return int64(math.Max(60000, float64(expiresAt-now+60000)))
-}

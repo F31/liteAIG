@@ -299,7 +299,7 @@ func DecodeMessages(reader io.Reader) (*interaction.UnifiedRequest, error) {
 
 func EncodeMessages(request *interaction.UnifiedRequest) ([]byte, error) {
 	if request == nil || request.Chat == nil || request.Chat.MaxOutputTokens == nil {
-		return nil, fmt.Errorf("Anthropic chat and max tokens are required")
+		return nil, fmt.Errorf("anthropic chat and max tokens are required")
 	}
 	wire := map[string]any{"model": request.Model, "max_tokens": *request.Chat.MaxOutputTokens, "stream": request.Stream}
 	var messages []Message

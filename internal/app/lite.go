@@ -100,6 +100,44 @@ type LiteOptions struct {
 	// the built-in default. Audio/vision/file endpoints usually need a larger
 	// value than plain chat traffic.
 	GatewayMaxBodyBytes int64
+	// GatewayMaxConcurrent, GatewayMaxQueue and GatewayQueueTimeout bound
+	// process-wide data-plane admission. Zero values use defaults (1024
+	// concurrent, 256 queued, 2s queue wait); negative values are rejected.
+	GatewayMaxConcurrent int
+	GatewayMaxQueue      int
+	GatewayQueueTimeout  time.Duration
+	// GatewayMaxStreamBytes bounds one streaming response's accumulated bytes
+	// (default 16 MiB). GatewayMaxActiveStreamBytes bounds the sum across all
+	// active streams in the process (default 256 MiB); negative values are
+	// rejected.
+	GatewayMaxStreamBytes       int64
+	GatewayMaxActiveStreamBytes int64
+	// GatewayTenantMaxConcurrent, GatewayTenantMaxQueue and
+	// GatewayTenantQueueTimeout isolate concurrent work per tenant/project/model.
+	// Zero values use defaults (64 concurrent, 8 queued, 1s wait); negative
+	// values are rejected.
+	GatewayTenantMaxConcurrent int
+	GatewayTenantMaxQueue      int
+	GatewayTenantQueueTimeout  time.Duration
+
+	// AccountingSpoolDir optionally enables the durable accounting WAL for
+	// databases without a local file path (for example Postgres). Empty derives
+	// the spool directory next to file-backed SQLite databases.
+	AccountingSpoolDir string
+	// AccountingSpoolDefaultMode applies to tenants without an explicit spool
+	// policy: direct (default), soft, or hard. Non-direct modes require a spool
+	// directory (explicit for Postgres, derived for file-backed SQLite).
+	AccountingSpoolDefaultMode string
+
+	// RoutingMetricsWindow, RoutingFailureThreshold and RoutingMinSamples tune
+	// the rolling adaptive-routing health window. Zero values keep defaults
+	// (1m, 0.5, 3); negative/invalid values fail startup.
+	RoutingMetricsWindow    time.Duration
+	RoutingFailureThreshold float64
+	RoutingMinSamples       int
+	// RoutingRecoverySamples clears a prior failure burst after this many
+	// consecutive successes; zero uses the default 5.
+	RoutingRecoverySamples int
 
 	// AffinityTTL and UnavailableTTL tune the in-memory/Redis routing state
 	// windows. Zero uses the built-in defaults (30m conversation affinity,
@@ -113,6 +151,9 @@ type LiteOptions struct {
 	DynamicCatalogURL    string
 	DynamicCatalogSHA256 string
 	DynamicCatalogTTL    time.Duration
+	// DynamicCatalogMaxBackoff caps exponential refresh backoff after repeated
+	// feed failures. Zero uses the 30m default; negative values are rejected.
+	DynamicCatalogMaxBackoff time.Duration
 
 	// Middleware registers operator-compiled request/response hooks. Only the
 	// explicitly registered hooks run, each on a cloned payload with a bounded
@@ -124,7 +165,10 @@ type LiteOptions struct {
 	// expiration.
 	SemanticCacheCapacity int
 	SemanticCacheTTL      time.Duration
-	ExactCacheCapacity    int
+	// SemanticCacheTimeout bounds the total semantic-cache lookup (including
+	// the embedding call). Zero uses the 2s default; negative values are rejected.
+	SemanticCacheTimeout time.Duration
+	ExactCacheCapacity   int
 
 	// Execution timeouts are zero-value defaults from retry.DefaultPolicy.
 	// Streaming responses have no overall deadline unless StreamTotalTimeout
@@ -573,7 +617,7 @@ func bootstrapLiteRuntime(ctx context.Context, f *liteFoundation, dsn string, si
 // buildLiteAdmin wires the session manager, the Admin API server, the login
 // endpoints (OIDC + local accounts + email-verified password reset) and the
 // outer handler stack with its drain gate.
-func buildLiteAdmin(controlBackend *backend.ControlBackend, f *liteFoundation, options LiteOptions, egressClient *http.Client, lifecycle *Lifecycle, auditEvent func(ctx context.Context, tenantID, actorID, action, resourceType, resourceID string) error, systemAuditEvent func(ctx context.Context, actorID, action, resourceType, resourceID string) error, events contracts.EventSink, bundleHub *bundle.Hub) (http.Handler, error) {
+func buildLiteAdmin(controlBackend *backend.ControlBackend, f *liteFoundation, options LiteOptions, egressClient *http.Client, lifecycle *Lifecycle, auditEvent func(ctx context.Context, tenantID, actorID, action, resourceType, resourceID string) error, systemAuditEvent func(ctx context.Context, actorID, action, resourceType, resourceID string) error, events contracts.EventSink, bundleHub *bundle.Hub, routing *routingMetrics) (http.Handler, error) {
 	cookieSecure := true
 	if options.CookieSecure != nil {
 		cookieSecure = *options.CookieSecure
@@ -655,7 +699,7 @@ func buildLiteAdmin(controlBackend *backend.ControlBackend, f *liteFoundation, o
 		ResetRateLimiter: adminapi.NewResetRateLimiter(15*time.Minute, 10, 5, time.Minute),
 		Audit:            auditLocalAuth,
 	}
-	handler, err := buildLiteHandler(server, sessionEndpoints, f.store, bundleHub, options.BundleToken)
+	handler, err := buildLiteHandler(server, sessionEndpoints, f.store, bundleHub, options.BundleToken, routing)
 	if err != nil {
 		return nil, err
 	}
@@ -668,17 +712,23 @@ func buildLiteAdmin(controlBackend *backend.ControlBackend, f *liteFoundation, o
 // databases. The returned repository is either the spooled one (write through
 // the local WAL, background at-least-once flush) or the direct repository for
 // in-memory DSNs; closeSpool and spoolFlush are nil in the direct case.
-func wireAccountingSpool(dsn string, accountingRepo accounting.Repository, registry *runtime.ActiveRegistry, events contracts.EventSink, clock contracts.Clock) (accounting.Repository, func() error, func(context.Context) error, error) {
-	dbPath, ok := liteDataPath(dsn)
+func wireAccountingSpool(dsn, spoolDirOverride, defaultMode string, accountingRepo accounting.Repository, registry *runtime.ActiveRegistry, events contracts.EventSink, clock contracts.Clock, spoolMetrics accounting.SpoolMetrics) (accounting.Repository, func() error, func(context.Context) error, error) {
+	defaultMode, err := normalizeAccountingSpoolDefaultMode(defaultMode)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	spoolDir, ok := accountingSpoolLocation(dsn, spoolDirOverride)
 	if !ok {
+		if defaultMode != "direct" {
+			return nil, nil, nil, errors.New("accounting spool default mode requires a spool directory")
+		}
 		return accountingRepo, nil, nil, nil
 	}
-	spoolDir := filepath.Join(filepath.Dir(dbPath), "liteaig-spool", "accounting")
 	s, err := spool.New(spool.Config{Dir: spoolDir})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("open accounting spool: %w", err)
 	}
-	flusher := accounting.NewFlusher(s, accountingRepo, accounting.FlusherConfig{Batch: 100, Interval: time.Second}, nil, clock, events)
+	flusher := accounting.NewFlusher(s, accountingRepo, accounting.FlusherConfig{Batch: 100, Interval: time.Second}, spoolMetrics, clock, events)
 	flushCtx, cancelFlush := context.WithCancel(context.Background())
 	flushDone := make(chan struct{})
 	go func() {
@@ -699,8 +749,8 @@ func wireAccountingSpool(dsn string, accountingRepo accounting.Repository, regis
 		_, err := flusher.RunOnce(drainCtx)
 		return err
 	}
-	var spooled accounting.Repository = &spoolAccounting{direct: accountingRepo, spool: s, registry: registry}
-	return spooled, closeSpool, spoolFlush, nil
+	pressure := accounting.NewSpoolPressureReporter(s, spoolMetrics, events, clock)
+	return newSpoolAccounting(accountingRepo, s, registry, pressure, defaultMode), closeSpool, spoolFlush, nil
 }
 
 // NewLite composes the runnable Lite profile: SQLite storage, migrations,
@@ -723,6 +773,14 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	}
 	if options.BaseURL == "" {
 		options.BaseURL = "http://localhost:8081"
+	}
+	gatewayLimiter, err := newGatewayLimiter(options)
+	if err != nil {
+		return nil, err
+	}
+	tenantBulkhead, err := newTenantBulkhead(options)
+	if err != nil {
+		return nil, err
 	}
 	postgresRLS := true
 	if options.PostgresRLS != nil {
@@ -786,18 +844,47 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 		return nil, err
 	}
 	var resourceCatalog catalogReader = foundation.store.ResourceCatalog
+	stopCatalogRefresh := func() {}
 	if options.DynamicCatalogURL != "" {
 		feed, feedErr := catalogfeed.New(catalogfeed.Config{
 			Base: foundation.store.ResourceCatalog, URL: options.DynamicCatalogURL,
 			SHA256: options.DynamicCatalogSHA256, TTL: options.DynamicCatalogTTL,
-			Client: egressClient, Clock: time.Now,
-			OnError: func(err error) { log.Printf("lite: dynamic catalog refresh failed: %v", err) },
+			Client: egressClient, Clock: time.Now, MaxBackoff: options.DynamicCatalogMaxBackoff,
+			OnError: func(err error) {
+				recordCatalogRefreshFailure()
+				log.Printf("lite: dynamic catalog refresh failed: %v", err)
+			},
+			OnRefresh: func(_ string, _ string, changed bool, duration time.Duration) {
+				recordCatalogRefreshSuccess(changed, duration)
+			},
 		})
 		if feedErr != nil {
 			_ = db.Close()
 			return nil, feedErr
 		}
 		resourceCatalog = feed
+		refreshCtx, refreshCancel := context.WithCancel(context.Background())
+		stopCatalogRefresh = refreshCancel
+		go func() {
+			refresh := func() {
+				refreshCtx, cancel := context.WithTimeout(refreshCtx, 10*time.Second)
+				defer cancel()
+				if err := feed.Warm(refreshCtx); err != nil {
+					log.Printf("lite: dynamic catalog refresh failed: %v", err)
+				}
+			}
+			refresh()
+			ticker := time.NewTicker(feed.TTL())
+			defer ticker.Stop()
+			for {
+				select {
+				case <-refreshCtx.Done():
+					return
+				case <-ticker.C:
+					refresh()
+				}
+			}
+		}()
 	}
 	prober := newProviderProber(egressClient, foundation.secretProvider)
 	providerSetup := newRealProviderSetup(foundation.ids, foundation.clock, tenancyRepo, configService, configRepo, foundation.secretVault, foundation.cipher, egressClient, appPolicy, resourceCatalog)
@@ -936,13 +1023,41 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	if options.ProviderTimeout > 0 {
 		execPolicy.ProviderTimeout = options.ProviderTimeout
 	}
-	pipeline, err := newLitePipeline(accountingRepo, live, foundation.ids, foundation.clock, egressClient, foundation.secretProvider, appPolicy, settlementCurrency, lifecycle.Streams(), approvalCheckpoint, events, rate.Policy{RequestsPerMinute: options.GatewayRPM, Burst: options.GatewayBurst}, options.GatewayTPM, prober.Probe, coord, execPolicy, options.AffinityTTL, options.UnavailableTTL)
+	pipeline, err := newLitePipeline(litePipelineOptions{
+		Accounting:                  accountingRepo,
+		Live:                        live,
+		IDs:                         foundation.ids,
+		Clock:                       foundation.clock,
+		HTTPClient:                  egressClient,
+		Secrets:                     foundation.secretProvider,
+		Egress:                      appPolicy,
+		SettlementCurrency:          settlementCurrency,
+		Streams:                     lifecycle.Streams(),
+		Approvals:                   approvalCheckpoint,
+		Events:                      events,
+		RatePolicy:                  rate.Policy{RequestsPerMinute: options.GatewayRPM, Burst: options.GatewayBurst},
+		GatewayTPM:                  options.GatewayTPM,
+		Probe:                       prober.Probe,
+		Coordinator:                 coord,
+		ExecPolicy:                  execPolicy,
+		AffinityTTL:                 options.AffinityTTL,
+		UnavailableTTL:              options.UnavailableTTL,
+		RoutingMetricsWindow:        options.RoutingMetricsWindow,
+		RoutingFailureThreshold:     options.RoutingFailureThreshold,
+		RoutingMinSamples:           options.RoutingMinSamples,
+		RoutingRecoverySamples:      options.RoutingRecoverySamples,
+		SemanticCacheTimeout:        options.SemanticCacheTimeout,
+		GatewayMaxStreamBytes:       options.GatewayMaxStreamBytes,
+		GatewayMaxActiveStreamBytes: options.GatewayMaxActiveStreamBytes,
+		Bulkhead:                    tenantBulkhead,
+	})
 	if err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	pipeline.tracer = tracer
 	pipeline.metricSink = metricSink
+	pipeline.warmHealth(registry.Snapshots())
 	pipeline.externalGuardrail = externalGuardrail
 	pipeline.externalFailMode = externalFailMode
 	middlewareChain, err := middleware.NewChain(options.Middleware)
@@ -1073,7 +1188,7 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 			return eventOutboxWorker.Drain(ctx)
 		})
 	})
-	gatewayHandler := gatewayServer.Handler()
+	gatewayHandler := gatewayLimiter.Wrap(gatewayServer.Handler())
 	if tracer != nil {
 		next := gatewayHandler
 		gatewayHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1191,7 +1306,7 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	// audit event, and (in FastPublishGuardrail) activate on the data plane.
 	controlBackend.SetGuardrailRegistry(guardrail.NewPolicyRegistryWithStore(&guardrailAuditRecorder{repo: configRepo, ids: foundation.ids, clock: foundation.clock}, foundation.store.GuardrailPolicy))
 
-	handler, err := buildLiteAdmin(controlBackend, foundation, options, egressClient, lifecycle, auditEvent, systemAuditEvent, events, liteRuntime.bundleHub)
+	handler, err := buildLiteAdmin(controlBackend, foundation, options, egressClient, lifecycle, auditEvent, systemAuditEvent, events, liteRuntime.bundleHub, pipeline.metrics)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
@@ -1201,7 +1316,11 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	// the database. Tenants with a spool policy (hard/soft) write through it;
 	// a background flusher ingests into the database at-least-once, so an
 	// outage (or a crash, replayed on the next boot) does not lose accounting.
-	pipelineAccounting, closeSpool, spoolFlushFunc, err := wireAccountingSpool(options.DSN, accountingRepo, registry, events, foundation.clock)
+	var spoolMetrics accounting.SpoolMetrics
+	if metricSink != nil {
+		spoolMetrics = observability.NewSpoolMetricsAdapter(metricSink)
+	}
+	pipelineAccounting, closeSpool, spoolFlushFunc, err := wireAccountingSpool(options.DSN, options.AccountingSpoolDir, options.AccountingSpoolDefaultMode, accountingRepo, registry, events, foundation.clock, spoolMetrics)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
@@ -1306,6 +1425,7 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 		}
 	})
 	closeFunc := func() error {
+		stopCatalogRefresh()
 		var firstErr error
 		pushCancel()
 		eventOutboxCancel()
@@ -1982,14 +2102,14 @@ func newOIDCLogin(sessions *adminapi.SessionManager, o *OIDCOptions, egressClien
 // buildLiteHandler assembles the root engine: Admin API under /api/admin/
 // (with its session plugin), the public setup status probe, and the Console
 // SPA as the fallback.
-func buildLiteHandler(server *adminapi.Server, sessionEndpoints adminapi.SessionEndpoints, store *sqlrepo.Store, bundleHub *bundle.Hub, bundleToken string) (*webkit.Engine, error) {
+func buildLiteHandler(server *adminapi.Server, sessionEndpoints adminapi.SessionEndpoints, store *sqlrepo.Store, bundleHub *bundle.Hub, bundleToken string, routing *routingMetrics) (*webkit.Engine, error) {
 	root := webkit.New()
 	sessionEndpoints.Register(server.Engine())
 	root.HandleHTTP("/api/admin/", server)
 	// More specific than the /api/admin/ subtree pattern, so it wins.
 	root.Handle("GET /api/admin/setup/status", setupStatus(store))
 	// Dependency-free Prometheus exposition over the request ledger.
-	root.Handle("GET /metrics", liteMetrics(store))
+	root.Handle("GET /metrics", liteMetrics(store, routing))
 	// Signed RuntimeBundle delivery (Stage 11). Only mounted when the tenant
 	// runtime is bundled (Control Plane signs); the token keeps it machine-only.
 	if bundleHub != nil && bundleToken != "" {

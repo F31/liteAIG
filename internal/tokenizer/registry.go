@@ -135,14 +135,10 @@ func (r *Registry) encodingFor(model string) (Encoding, bool) {
 	return enc, ok
 }
 
-// conservativeEstimate is the fallback from spec §12.2:
+// conservativeEstimateRunes is the fallback from spec §12.2:
 //
 //	estimate = ceil(utf8_runes / 3.3) * safety_factor
 //	safety_factor default = 1.2
-func conservativeEstimate(text string) Result {
-	return conservativeEstimateRunes(len([]rune(text)))
-}
-
 func conservativeEstimateRunes(runes int) Result {
 	const perToken = 3.3
 	const safetyFactor = 1.2

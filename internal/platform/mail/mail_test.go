@@ -16,7 +16,6 @@ type fakeSMTP struct {
 	listener net.Listener
 	data     string
 	commands []string
-	closed   bool
 }
 
 func startFakeSMTP(t *testing.T) *fakeSMTP {

@@ -53,11 +53,16 @@ func TestFeedMergesVerifiesCachesAndFallsBack(t *testing.T) {
 	}))
 	defer server.Close()
 	now := time.Unix(100, 0)
-	var errorsSeen atomic.Int32
+	var errorsSeen, refreshes atomic.Int32
+	var versionChanged atomic.Bool
 	feed, err := New(Config{
 		Base: testBase(), URL: server.URL, SHA256: digestOf(body), TTL: time.Minute,
 		Client: server.Client(), Clock: func() time.Time { return now }, MaxBytes: 1 << 20,
 		OnError: func(error) { errorsSeen.Add(1) },
+		OnRefresh: func(_, _ string, changed bool, _ time.Duration) {
+			refreshes.Add(1)
+			versionChanged.Store(changed)
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +76,9 @@ func TestFeedMergesVerifiesCachesAndFallsBack(t *testing.T) {
 	}
 	if len(view.Providers) != 2 || len(view.Models) != 2 || len(view.Regions) != 2 {
 		t.Fatalf("merged view = %+v", view)
+	}
+	if refreshes.Load() != 1 || !versionChanged.Load() {
+		t.Fatalf("refresh callback = %d changed=%v", refreshes.Load(), versionChanged.Load())
 	}
 	// Mutating the returned view must not corrupt the cache.
 	view.Models[0].Capabilities[0] = "mutated"
@@ -101,6 +109,21 @@ func TestFeedMergesVerifiesCachesAndFallsBack(t *testing.T) {
 	}
 	if hits.Load() != 2 || errorsSeen.Load() != 1 {
 		t.Fatalf("fallback did not suppress refetch: hits=%d errors=%d", hits.Load(), errorsSeen.Load())
+	}
+	// The next failure doubles the backoff; 90s later is inside 2x TTL.
+	now = now.Add(30 * time.Second)
+	if _, err := feed.Catalog(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() != 3 || errorsSeen.Load() != 2 {
+		t.Fatalf("second failure = hits %d errors %d", hits.Load(), errorsSeen.Load())
+	}
+	now = now.Add(90 * time.Second)
+	if _, err := feed.Catalog(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() != 3 || errorsSeen.Load() != 2 {
+		t.Fatalf("exponential backoff not applied: hits=%d errors=%d", hits.Load(), errorsSeen.Load())
 	}
 }
 
@@ -142,5 +165,12 @@ func TestFeedWithoutCacheFallsBackToBaseAndValidatesConfig(t *testing.T) {
 		if _, err := New(config); err == nil {
 			t.Fatalf("invalid config accepted: %+v", config)
 		}
+	}
+}
+
+func TestFeedRejectsNegativeBackoff(t *testing.T) {
+	_, err := New(Config{Base: testBase(), URL: "https://catalog.example", MaxBackoff: -time.Second})
+	if err == nil {
+		t.Fatal("negative MaxBackoff accepted")
 	}
 }

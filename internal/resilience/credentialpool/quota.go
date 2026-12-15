@@ -15,6 +15,19 @@ type QuotaStore interface {
 	Add(tenantID, credentialID string, window time.Duration, tokens int64)
 }
 
+// QuotaKey identifies one credential quota window in a batch read.
+type QuotaKey struct {
+	CredentialID string
+	Window       time.Duration
+}
+
+// QuotaBatchStore is an optional capability for coordinator-backed quota
+// stores. One batched read avoids per-credential network round trips during
+// quota-aware credential selection; missing entries must map to zero.
+type QuotaBatchStore interface {
+	UsedMany(tenantID string, keys []QuotaKey) map[QuotaKey]float64
+}
+
 type quotaEntry struct {
 	windowStart time.Time
 	window      time.Duration

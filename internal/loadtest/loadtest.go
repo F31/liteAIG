@@ -32,6 +32,7 @@ type Config struct {
 	Concurrency  int           // parallel workers (default 8)
 	Stream       bool          // use SSE streaming and measure TTFT
 	Prompts      int           // distinct prompts to cyclically vary (default 4)
+	PromptBytes  int           // exact prompt content size in bytes; 0 uses the short default prompt
 	RPSFloor     float64       // SLO: exit non-zero if achieved RPS < floor
 	P99MSFloor   float64       // SLO: exit non-zero if p99 latency > floor
 	MaxErrorRate float64       // SLO: exit non-zero if error rate > floor (default 0.02)
@@ -55,6 +56,9 @@ func (c *Config) fill() {
 	if c.Prompts <= 0 {
 		c.Prompts = 4
 	}
+	if c.PromptBytes < 0 {
+		panic("loadtest: PromptBytes must not be negative")
+	}
 	if c.MaxErrorRate == 0 {
 		c.MaxErrorRate = 0.02
 	}
@@ -64,6 +68,9 @@ func (c *Config) fill() {
 type Report struct {
 	Mode          string         `json:"mode"` // chat | stream
 	DurationMS    int64          `json:"durationMs"`
+	Concurrency   int            `json:"concurrency"`
+	Prompts       int            `json:"prompts"`
+	PromptBytes   int            `json:"promptBytes"`
 	Requests      int            `json:"requests"`
 	Errors        int            `json:"errors"`
 	ErrorRate     float64        `json:"errorRate"`
@@ -71,6 +78,7 @@ type Report struct {
 	LatencyP50MS  float64        `json:"latencyP50Ms"`
 	LatencyP95MS  float64        `json:"latencyP95Ms"`
 	LatencyP99MS  float64        `json:"latencyP99Ms"`
+	LatencyP999MS float64        `json:"latencyP999Ms"`
 	TTFTP99MS     float64        `json:"ttftP99Ms"` // stream only; 0 for chat
 	ErrorSummary  map[string]int `json:"errorSummary,omitempty"`
 	SLOViolations []string       `json:"sloViolations,omitempty"`
@@ -143,7 +151,7 @@ loop:
 	if cfg.Stream {
 		mode = "stream"
 	}
-	report := Report{Mode: mode, DurationMS: elapsed.Milliseconds(), Requests: requests, Errors: failures}
+	report := Report{Mode: mode, DurationMS: elapsed.Milliseconds(), Concurrency: cfg.Concurrency, Prompts: cfg.Prompts, PromptBytes: cfg.PromptBytes, Requests: requests, Errors: failures}
 	if len(errorsBy) > 0 {
 		report.ErrorSummary = errorsBy
 	}
@@ -156,6 +164,7 @@ loop:
 		report.LatencyP50MS = percentileMS(latencies, 0.50)
 		report.LatencyP95MS = percentileMS(latencies, 0.95)
 		report.LatencyP99MS = percentileMS(latencies, 0.99)
+		report.LatencyP999MS = percentileMS(latencies, 0.999)
 	}
 	if len(ttfts) > 0 {
 		sort.Slice(ttfts, func(i, j int) bool { return ttfts[i] < ttfts[j] })
@@ -166,10 +175,9 @@ loop:
 }
 
 func runOnce(ctx context.Context, client *http.Client, cfg Config, promptNum int) (time.Duration, time.Duration, error) {
-	prompt := fmt.Sprintf("benchmark prompt %d: measure the gateway end to end.", promptNum%cfg.Prompts)
 	payload := map[string]any{
 		"model":    cfg.Model,
-		"messages": []map[string]string{{"role": "user", "content": prompt}},
+		"messages": []map[string]string{{"role": "user", "content": benchmarkPrompt(cfg, promptNum)}},
 	}
 	if cfg.Stream {
 		payload["stream"] = true
@@ -217,6 +225,75 @@ func runOnce(ctx context.Context, client *http.Client, cfg Config, promptNum int
 		return time.Since(start), ttft, err
 	}
 	return time.Since(start), ttft, nil
+}
+
+func benchmarkPrompt(cfg Config, promptNum int) string {
+	base := fmt.Sprintf("benchmark prompt %d: measure the gateway end to end.", promptNum%cfg.Prompts)
+	if cfg.PromptBytes <= 0 {
+		return base
+	}
+	if len(base) >= cfg.PromptBytes {
+		return base[:cfg.PromptBytes]
+	}
+	return base + strings.Repeat("x", cfg.PromptBytes-len(base))
+}
+
+// CompareTolerances bounds allowed regression against a saved baseline report.
+type CompareTolerances struct {
+	MaxRPSDropPercent      float64
+	MaxP99IncreasePercent  float64
+	MaxP999IncreasePercent float64
+	MaxTTFTIncreasePercent float64
+}
+
+// DefaultCompareTolerances returns a conservative regression gate for local
+// and CI baseline comparisons.
+func DefaultCompareTolerances() CompareTolerances {
+	return CompareTolerances{MaxRPSDropPercent: 5, MaxP99IncreasePercent: 10, MaxP999IncreasePercent: 20, MaxTTFTIncreasePercent: 10}
+}
+
+// Comparison is the delta between a baseline and a candidate run.
+type Comparison struct {
+	RPSDeltaPercent  float64  `json:"rpsDeltaPercent"`
+	P99DeltaPercent  float64  `json:"p99DeltaPercent"`
+	P999DeltaPercent float64  `json:"p999DeltaPercent"`
+	TTFTDeltaPercent float64  `json:"ttftDeltaPercent"`
+	Regressions      []string `json:"regressions,omitempty"`
+}
+
+// Compare checks a candidate report against a baseline under t. Positive
+// latency/TTFT percentages mean regression; positive RPS means improvement.
+func Compare(baseline, current Report, t CompareTolerances) Comparison {
+	comparison := Comparison{}
+	if baseline.Mode != current.Mode {
+		comparison.Regressions = append(comparison.Regressions, fmt.Sprintf("mode mismatch: baseline %s, current %s", baseline.Mode, current.Mode))
+		return comparison
+	}
+	if baseline.RPS > 0 {
+		comparison.RPSDeltaPercent = (current.RPS - baseline.RPS) / baseline.RPS * 100
+		if drop := -comparison.RPSDeltaPercent; drop > t.MaxRPSDropPercent {
+			comparison.Regressions = append(comparison.Regressions, fmt.Sprintf("rps dropped %.1f%% (%.1f -> %.1f)", drop, baseline.RPS, current.RPS))
+		}
+	}
+	if baseline.LatencyP99MS > 0 {
+		comparison.P99DeltaPercent = (current.LatencyP99MS - baseline.LatencyP99MS) / baseline.LatencyP99MS * 100
+		if comparison.P99DeltaPercent > t.MaxP99IncreasePercent {
+			comparison.Regressions = append(comparison.Regressions, fmt.Sprintf("p99 increased %.1f%% (%.1fms -> %.1fms)", comparison.P99DeltaPercent, baseline.LatencyP99MS, current.LatencyP99MS))
+		}
+	}
+	if baseline.LatencyP999MS > 0 && t.MaxP999IncreasePercent > 0 {
+		comparison.P999DeltaPercent = (current.LatencyP999MS - baseline.LatencyP999MS) / baseline.LatencyP999MS * 100
+		if comparison.P999DeltaPercent > t.MaxP999IncreasePercent {
+			comparison.Regressions = append(comparison.Regressions, fmt.Sprintf("p999 increased %.1f%% (%.1fms -> %.1fms)", comparison.P999DeltaPercent, baseline.LatencyP999MS, current.LatencyP999MS))
+		}
+	}
+	if baseline.TTFTP99MS > 0 {
+		comparison.TTFTDeltaPercent = (current.TTFTP99MS - baseline.TTFTP99MS) / baseline.TTFTP99MS * 100
+		if comparison.TTFTDeltaPercent > t.MaxTTFTIncreasePercent {
+			comparison.Regressions = append(comparison.Regressions, fmt.Sprintf("ttft p99 increased %.1f%% (%.1fms -> %.1fms)", comparison.TTFTDeltaPercent, baseline.TTFTP99MS, current.TTFTP99MS))
+		}
+	}
+	return comparison
 }
 
 func sloViolations(cfg Config, report Report) []string {

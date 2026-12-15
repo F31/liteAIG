@@ -71,10 +71,7 @@ func (p *HTTPProvider) Evaluate(ctx context.Context, request ExternalRequest) (E
 	}
 	callCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
-	body, err := json.Marshal(externalWireRequest{
-		TenantID: request.TenantID, ProjectID: request.ProjectID, RequestID: request.RequestID,
-		ContentHash: request.ContentHash, Content: request.Content,
-	})
+	body, err := json.Marshal(externalWireRequest(request))
 	if err != nil {
 		return ExternalResult{}, err
 	}
@@ -99,7 +96,7 @@ func (p *HTTPProvider) Evaluate(ctx context.Context, request ExternalRequest) (E
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&wire); err != nil {
 		return ExternalResult{}, err
 	}
-	return ExternalResult{Blocked: wire.Blocked, Degraded: wire.Degraded, Reason: wire.Reason}, nil
+	return ExternalResult(wire), nil
 }
 
 var _ ExternalProvider = (*HTTPProvider)(nil)

@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -184,5 +185,39 @@ func TestSemanticMetricsReachSink(t *testing.T) {
 	_, _ = handler.Handle(ctx, second)
 	if metrics.stats.Hits != 1 {
 		t.Fatalf("hits = %d, want 1", metrics.stats.Hits)
+	}
+}
+
+type blockingEmbedder struct {
+	started chan struct{}
+	once    atomic.Bool
+}
+
+func (e *blockingEmbedder) Embed(ctx context.Context, _ string, _ int) ([]float64, error) {
+	if e.started != nil && e.once.CompareAndSwap(false, true) {
+		close(e.started)
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestSemanticCacheTimeoutFallsThrough(t *testing.T) {
+	embedder := &blockingEmbedder{started: make(chan struct{})}
+	handler := SemanticHandler{
+		Store: cache.NewMemorySemanticStore(), Exact: cache.NewMemoryStore(cache.MemoryConfig{Capacity: 4}),
+		Embedder: embedder, Timeout: 20 * time.Millisecond,
+	}
+	started := time.Now()
+	directive, err := handler.Handle(context.Background(), semanticRequest("slow lookup", false))
+	if err != nil || directive != pipeline.Continue {
+		t.Fatalf("timeout should fail open: %v %v", directive, err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("semantic timeout not enforced: %v", elapsed)
+	}
+	select {
+	case <-embedder.started:
+	default:
+		t.Fatal("embedder was not called")
 	}
 }

@@ -333,7 +333,7 @@ func TestDataPlaneGatewayEndToEnd(t *testing.T) {
 	}
 
 	// 5. Data-plane requests are recorded with source "gateway".
-	_, body, cookies := doJSONFull(t, admin.URL+"/api/admin/session", "POST", map[string]string{
+	_, _, cookies := doJSONFull(t, admin.URL+"/api/admin/session", "POST", map[string]string{
 		"username": "admin", "password": "password-123456",
 	}, "")
 	status, body = doJSON(t, admin.URL+"/api/admin/requests", "GET", nil, cookies, "")

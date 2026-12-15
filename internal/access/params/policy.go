@@ -36,29 +36,61 @@ type fieldSupport struct {
 	responseFormat bool
 }
 
+func nameSet(names ...string) map[string]bool {
+	set := make(map[string]bool, len(names))
+	for _, name := range names {
+		set[name] = true
+	}
+	return set
+}
+
+// Default parameter vocabularies are read-only shared tables; configured
+// overrides are copied into a per-request map by ApplyRequest.
+var (
+	openAIParameterSupport = nameSet(
+		"seed", "frequency_penalty", "presence_penalty", "logprobs", "top_logprobs",
+		"n", "user", "logit_bias", "reasoning_effort", "parallel_tool_calls",
+		"store", "metadata", "service_tier", "stream_options",
+		"max_completion_tokens", "modalities", "prediction", "web_search_options",
+	)
+	anthropicParameterSupport = nameSet(
+		"top_k", "thinking", "metadata", "service_tier", "context_management",
+		"mcp_servers", "container",
+	)
+	emptyParameterSet = map[string]bool{}
+)
+
 // defaultParameterSupport is the known extra-parameter vocabulary per
 // provider type. Configured supported/passthrough lists are merged on top.
 func defaultParameterSupport(providerType string) interaction.ParameterSupport {
-	supported := map[string]bool{}
+	var supported map[string]bool
 	switch strings.ToLower(strings.TrimSpace(providerType)) {
 	case "openai", "openai-compatible", "azure-openai":
-		for _, name := range []string{
-			"seed", "frequency_penalty", "presence_penalty", "logprobs", "top_logprobs",
-			"n", "user", "logit_bias", "reasoning_effort", "parallel_tool_calls",
-			"store", "metadata", "service_tier", "stream_options",
-			"max_completion_tokens", "modalities", "prediction", "web_search_options",
-		} {
-			supported[name] = true
-		}
+		supported = openAIParameterSupport
 	case "anthropic", "bedrock", "vertex":
-		for _, name := range []string{
-			"top_k", "thinking", "metadata", "service_tier", "context_management",
-			"mcp_servers", "container",
-		} {
-			supported[name] = true
-		}
+		supported = anthropicParameterSupport
+	default:
+		supported = emptyParameterSet
 	}
-	return interaction.ParameterSupport{Supported: supported, PassthroughAllowlist: map[string]bool{}}
+	return interaction.ParameterSupport{Supported: supported, PassthroughAllowlist: emptyParameterSet}
+}
+
+func extendParameterSupport(base interaction.ParameterSupport, supportedNames, passthroughNames []string) interaction.ParameterSupport {
+	if len(supportedNames) == 0 && len(passthroughNames) == 0 {
+		return base
+	}
+	supported := make(map[string]bool, len(base.Supported)+len(supportedNames))
+	for name := range base.Supported {
+		supported[name] = true
+	}
+	for _, name := range supportedNames {
+		supported[name] = true
+	}
+	passthrough := make(map[string]bool, len(passthroughNames))
+	for _, name := range passthroughNames {
+		passthrough[name] = true
+	}
+	return interaction.ParameterSupport{Supported: supported, PassthroughAllowlist: passthrough}
 }
 
 func defaultFieldSupport(providerType string) fieldSupport {
@@ -79,13 +111,7 @@ func ApplyRequest(request *interaction.UnifiedRequest, providerType string, conf
 	if request == nil || mode == "" {
 		return request, nil, nil
 	}
-	support := defaultParameterSupport(providerType)
-	for _, name := range configuredSupported {
-		support.Supported[name] = true
-	}
-	for _, name := range configuredPassthrough {
-		support.PassthroughAllowlist[name] = true
-	}
+	support := extendParameterSupport(defaultParameterSupport(providerType), configuredSupported, configuredPassthrough)
 	filtered, warnings, err := Filter(request.Parameters, support, mode)
 	if err != nil {
 		return nil, nil, err
@@ -119,7 +145,7 @@ func ApplyRequest(request *interaction.UnifiedRequest, providerType string, conf
 	if chatChanged {
 		copied.Chat = &chatCopy
 	}
-	if len(filtered) == 0 && request.Parameters == nil {
+	if len(filtered) == 0 {
 		copied.Parameters = nil
 	} else {
 		copied.Parameters = filtered

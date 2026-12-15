@@ -328,7 +328,7 @@ func (s *Service) compileAndActivate(ctx context.Context, scope tenancy.TenantSc
 		for _, item := range overlay.Rules {
 			rules = append(rules, GuardrailRule{ID: item.ID, Kind: item.Kind, Pattern: item.Pattern, Action: item.Action, Replacement: item.Replacement})
 		}
-		document.Guardrail = GuardrailPolicy{Mode: overlay.Mode, Rules: rules}
+		document.Guardrail = GuardrailPolicy{Mode: overlay.Mode, ShadowPercent: overlay.ShadowPercent, Rules: rules}
 	}
 	system, err := s.systemDefaults(ctx)
 	if err != nil {
