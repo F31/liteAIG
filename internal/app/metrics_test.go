@@ -46,6 +46,9 @@ func scrapeMetrics(t *testing.T, store *sqlrepo.Store) *httptest.ResponseRecorde
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)
+	if rec.Code == http.StatusOK {
+		validatePrometheusExposition(t, rec.Body.String())
+	}
 	return rec
 }
 

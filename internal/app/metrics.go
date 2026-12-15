@@ -243,18 +243,16 @@ func liteMetrics(store *sqlrepo.Store, routing *routingMetrics) webkit.Handler {
 		write("# TYPE liteaig_goroutines gauge\n")
 		write("liteaig_goroutines %d\n", runtime.NumGoroutine())
 
+		write("# HELP liteaig_scrape_error Whether the last metrics scrape failed.\n")
+		write("# TYPE liteaig_scrape_error gauge\n")
 		snapshot, err := store.Accounting.Metrics(ctx)
 		if err != nil {
-			write("# HELP liteaig_scrape_error Whether the last metrics scrape failed.\n")
-			write("# TYPE liteaig_scrape_error gauge\n")
 			write("liteaig_scrape_error 1\n")
 			c.Header().Set("Content-Type", "text/plain; version=0.0.4")
 			_, _ = c.Response().Write([]byte(body.String()))
 			return nil
 		}
 		write("liteaig_scrape_error 0\n")
-		write("# HELP liteaig_requests_total Total requests recorded in the ledger.\n")
-		write("# TYPE liteaig_requests_total counter\n")
 		writeLedgerMetrics(write, snapshot)
 		writeProcessMetrics(write)
 		writeAuxiliaryMetrics(write)
@@ -345,15 +343,21 @@ func writeFileMappingRetentionMetrics(write func(string, ...any)) {
 }
 
 func writeLedgerMetrics(write func(string, ...any), snapshot *sqlrepo.MetricSnapshot) {
+	write("# HELP liteaig_requests_total Total requests recorded in the ledger.\n")
+	write("# TYPE liteaig_requests_total counter\n")
 	write("liteaig_requests_total %d\n", snapshot.TotalRequests)
+	var inputTokens, outputTokens int64
 	write("# HELP liteaig_request_outcome_total Requests by outcome.\n")
 	write("# TYPE liteaig_request_outcome_total counter\n")
-	var inputTokens, outputTokens int64
 	for _, metric := range snapshot.ByOutcome {
 		write("liteaig_request_outcome_total{outcome=%q} %d\n", metric.Outcome, metric.Requests)
-		write("liteaig_request_latency_ms_total{outcome=%q} %d\n", metric.Outcome, metric.LatencyMS)
 		inputTokens += metric.InputTokens
 		outputTokens += metric.OutputTokens
+	}
+	write("# HELP liteaig_request_latency_ms_total Total request latency by outcome.\n")
+	write("# TYPE liteaig_request_latency_ms_total counter\n")
+	for _, metric := range snapshot.ByOutcome {
+		write("liteaig_request_latency_ms_total{outcome=%q} %d\n", metric.Outcome, metric.LatencyMS)
 	}
 	write("# HELP liteaig_request_tokens_total Tokens consumed by direction.\n")
 	write("# TYPE liteaig_request_tokens_total counter\n")
@@ -363,6 +367,10 @@ func writeLedgerMetrics(write func(string, ...any), snapshot *sqlrepo.MetricSnap
 	write("# TYPE liteaig_model_requests_total counter\n")
 	for _, metric := range snapshot.ByModel {
 		write("liteaig_model_requests_total{model=%q,outcome=%q} %d\n", metric.LogicalModel, metric.Outcome, metric.Requests)
+	}
+	write("# HELP liteaig_model_latency_ms_total Total model latency by logical model and outcome.\n")
+	write("# TYPE liteaig_model_latency_ms_total counter\n")
+	for _, metric := range snapshot.ByModel {
 		write("liteaig_model_latency_ms_total{model=%q,outcome=%q} %d\n", metric.LogicalModel, metric.Outcome, metric.LatencyMS)
 	}
 }
