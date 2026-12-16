@@ -554,6 +554,7 @@ comments and [Deployment](docs/DEPLOYMENT.md) for production details.
 | `--stream-idle-timeout`, `--first-token-timeout` | AI traffic tuning |
 | `--external-guardrail-url` | Layer 3 external content-safety service |
 | `LITEAIG_MASTER_KEY` | Master key for secret encryption (required for PostgreSQL) |
+| `LITEAIG_USER_CONTEXT_SECRET` | ≥32-byte HMAC secret for signed `X-LiteAIG-User-Context` User/OrgUnit attribution |
 | `--otlp-*` | OTLP traces/metrics/logs export |
 
 ---

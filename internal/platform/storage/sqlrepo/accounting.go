@@ -107,7 +107,7 @@ func (r *AccountingRepository) ListRequests(ctx context.Context, scope tenancy.T
 	if limit <= 0 {
 		return nil, errors.New("request history limit must be positive")
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT request_id,tenant_id,project_id,key_id,logical_model,deployment_id,outcome,input_tokens,output_tokens,retry_count,fallback_count,guardrail_status,provider_cost,provider_currency,source,latency_ms,tenant_snapshot_version,security_epoch FROM request_records WHERE tenant_id=$1 ORDER BY received_at DESC LIMIT $2`, scope.TenantID, limit)
+	rows, err := r.db.QueryContext(ctx, `SELECT request_id,tenant_id,project_id,key_id,logical_model,deployment_id,outcome,input_tokens,output_tokens,retry_count,fallback_count,guardrail_status,provider_cost,provider_currency,source,latency_ms,tenant_snapshot_version,security_epoch,user_id,org_unit_id,org_path_snapshot,cost_center_id,attribution_trust,session_id,task_id,root_task_id,parent_task_id,agent_id,agent_version,agent_endpoint_id FROM request_records WHERE tenant_id=$1 ORDER BY received_at DESC LIMIT $2`, scope.TenantID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -116,15 +116,20 @@ func (r *AccountingRepository) ListRequests(ctx context.Context, scope tenancy.T
 	for rows.Next() {
 		var value accounting.RequestRecord
 		var keyID, deployment sql.NullString
-		var guardrail, currency sql.NullString
+		var guardrail, currency, userID, orgUnitID, orgPath, costCenter, sessionID, taskID, rootTaskID, parentTaskID, agentID, agentVersion, agentEndpointID sql.NullString
+		var trust string
 		var cost sql.NullFloat64
-		if err := rows.Scan(&value.RequestID, &value.TenantID, &value.ProjectID, &keyID, &value.LogicalModel, &deployment, &value.Outcome, &value.InputTokens, &value.OutputTokens, &value.RetryCount, &value.FallbackCount, &guardrail, &cost, &currency, &value.Source, &value.LatencyMS, &value.SnapshotVersion, &value.SecurityEpoch); err != nil {
+		if err := rows.Scan(&value.RequestID, &value.TenantID, &value.ProjectID, &keyID, &value.LogicalModel, &deployment, &value.Outcome, &value.InputTokens, &value.OutputTokens, &value.RetryCount, &value.FallbackCount, &guardrail, &cost, &currency, &value.Source, &value.LatencyMS, &value.SnapshotVersion, &value.SecurityEpoch, &userID, &orgUnitID, &orgPath, &costCenter, &trust, &sessionID, &taskID, &rootTaskID, &parentTaskID, &agentID, &agentVersion, &agentEndpointID); err != nil {
 			return nil, err
 		}
 		value.KeyID = keyID.String
 		value.DeploymentID = deployment.String
 		value.GuardrailStatus = guardrail.String
 		value.ProviderCurrency = currency.String
+		value.UserID, value.OrgUnitID, value.OrgPathSnapshot, value.CostCenterID = userID.String, orgUnitID.String, orgPath.String, costCenter.String
+		value.AttributionTrust = trust
+		value.SessionID, value.TaskID, value.RootTaskID, value.ParentTaskID, value.AgentID = sessionID.String, taskID.String, rootTaskID.String, parentTaskID.String, agentID.String
+		value.AgentVersion, value.AgentEndpointID = agentVersion.String, agentEndpointID.String
 		if cost.Valid {
 			value.ProviderCost = &cost.Float64
 		}

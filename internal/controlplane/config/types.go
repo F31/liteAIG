@@ -275,6 +275,8 @@ type BudgetPolicy struct {
 	TenantID    string  `json:"tenant_id"`
 	ProjectID   string  `json:"project_id,omitempty"`
 	KeyID       string  `json:"key_id,omitempty"`
+	UserID      string  `json:"user_id,omitempty"`
+	OrgUnitID   string  `json:"org_unit_id,omitempty"`
 	WindowHours int64   `json:"window_hours"`
 	TokenLimit  float64 `json:"token_limit"`
 	Mode        string  `json:"mode"`

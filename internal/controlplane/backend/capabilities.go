@@ -27,6 +27,7 @@ type (
 		Projects(context.Context, tenancy.TenantScope) ([]ProjectSummary, error)
 		CreateProject(context.Context, tenancy.TenantScope, ProjectCreateInput) (ProjectSummary, error)
 		ProjectMembers(context.Context, tenancy.TenantScope, string) ([]ProjectMemberView, error)
+		ProjectRolesForPrincipal(context.Context, tenancy.TenantScope, string) (map[string]string, error)
 		UpsertProjectMember(context.Context, tenancy.TenantScope, string, ProjectMemberInput, string) (ProjectMemberView, error)
 		RemoveProjectMember(context.Context, tenancy.TenantScope, string, string, string) error
 		ProjectModelGrants(context.Context, tenancy.TenantScope, string) ([]ProjectModelGrantView, error)
@@ -35,6 +36,15 @@ type (
 		ProjectPriceOverrides(context.Context, tenancy.TenantScope, string) ([]ProjectPriceOverrideView, error)
 		UpsertProjectPriceOverride(context.Context, tenancy.TenantScope, string, ProjectPriceOverrideInput, string) (ProjectPriceOverrideView, error)
 		RemoveProjectPriceOverride(context.Context, tenancy.TenantScope, string, string, string) error
+	}
+
+	// OrganizationService manages cost-attribution org units and users.
+	OrganizationService interface {
+		OrgUnits(context.Context, tenancy.TenantScope) ([]OrgUnitView, error)
+		CreateOrgUnit(context.Context, tenancy.TenantScope, OrgUnitInput, string) (OrgUnitView, error)
+		OrganizationUsers(context.Context, tenancy.TenantScope) ([]OrganizationUserView, error)
+		CreateOrganizationUser(context.Context, tenancy.TenantScope, OrganizationUserInput, string) (OrganizationUserView, error)
+		AssignOrganizationUser(context.Context, tenancy.TenantScope, string, OrganizationAssignmentInput, string) (OrganizationUserView, error)
 	}
 
 	// TenantService manages tenant lifecycle for the self-hosted system operator.

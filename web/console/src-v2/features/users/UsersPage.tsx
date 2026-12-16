@@ -205,11 +205,11 @@ export function UsersPage() {
   return (
     <section>
       <PageHeader
-        title={zh ? "部门与用户" : "Departments & users"}
+        title={zh ? "本地用户" : "Local users"}
         description={
           zh
-            ? "本地用户、租户角色和账号状态；项目成员/部门树等待组织契约补齐。"
-            : "Local users, tenant roles and account status; project membership and org tree await contracts."
+            ? "租户本地登录账号、角色和状态。组织成本归属与项目成员分别在“组织与归属”和“项目中心”维护。"
+            : "Tenant-local login accounts, roles and status. Cost attribution and project membership are managed in Organization & attribution and Projects."
         }
         actions={
           <Button type="primary" onClick={() => setCreateOpen(true)}>
@@ -232,8 +232,8 @@ export function UsersPage() {
       <div className="v2-panel" style={{ marginTop: 16 }}>
         <p style={{ margin: 0, color: "var(--v2-muted)" }}>
           {zh
-            ? "当前接入的是租户本地用户 API；部门、项目成员和项目角色需要 Organization/Project Membership 后端契约。"
-            : "This page uses the tenant local-user API. Departments, project members and project roles require the organization/project-membership contracts."}
+            ? "本地账号用于 Console 登录，不等同于组织成本归属用户。"
+            : "Local accounts are for Console login; they are distinct from organization attribution users."}
         </p>
       </div>
 

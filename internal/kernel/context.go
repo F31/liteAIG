@@ -36,6 +36,11 @@ type RequestContext struct {
 	BudgetEstimated        int64                  // tokens reserved against the budget
 	BudgetSoftWarning      bool                   // soft budget exceeded (degraded, not blocked)
 	TPMEstimated           int64                  // tokens pre-reserved against the TPM meter
+	UserID                 string                 // trusted end-user attribution
+	OrgUnitID              string                 // trusted org-unit attribution
+	OrgPathSnapshot        string                 // org path at request time
+	CostCenterID           string                 // cost center at request time
+	AttributionTrust       string                 // verified|delegated|key_bound|none
 }
 
 func (c *RequestContext) TenantID() string {

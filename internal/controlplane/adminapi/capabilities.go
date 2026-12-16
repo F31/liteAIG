@@ -6,6 +6,7 @@ type (
 	SetupService          = backend.SetupService
 	TenantService         = backend.TenantService
 	ProjectService        = backend.ProjectService
+	OrganizationService   = backend.OrganizationService
 	DashboardService      = backend.DashboardService
 	KeyService            = backend.KeyService
 	ConfigService         = backend.ConfigService
@@ -29,6 +30,7 @@ type fullCapabilities interface {
 	SetupService
 	TenantService
 	ProjectService
+	OrganizationService
 	DashboardService
 	KeyService
 	ConfigService
@@ -54,6 +56,7 @@ type Services struct {
 	Setup          SetupService
 	Tenant         TenantService
 	Project        ProjectService
+	Organization   OrganizationService
 	Dashboard      DashboardService
 	Key            KeyService
 	Config         ConfigService
@@ -79,7 +82,7 @@ type Services struct {
 // object implements each capability; no runtime assertion is involved.
 func AllOf[T fullCapabilities](s T) Services {
 	return Services{
-		Setup: s, Tenant: s, Project: s, Dashboard: s, Key: s,
+		Setup: s, Tenant: s, Project: s, Organization: s, Dashboard: s, Key: s,
 		Config: s, Runtime: s, Playground: s, Request: s,
 		Alert: s, Security: s, Delegation: s, Federation: s, Identity: s,
 		Evidence: s, AuditRetention: s, Credentials: s, PlaygroundStream: s, Guardrails: s,

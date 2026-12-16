@@ -39,6 +39,7 @@ import (
 	"github.com/F31/liteAIG/internal/identity/apikey"
 	identityoidc "github.com/F31/liteAIG/internal/identity/oidc"
 	"github.com/F31/liteAIG/internal/identity/password"
+	"github.com/F31/liteAIG/internal/identity/usercontext"
 	"github.com/F31/liteAIG/internal/kernel/contracts"
 	"github.com/F31/liteAIG/internal/kernel/runtime"
 	"github.com/F31/liteAIG/internal/observability"
@@ -1175,7 +1176,15 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 		}
 	}
 	pushSigningSecret, _ := foundation.pepper.Resolve(ctx, localPepperRef)
-	gatewayServer := gatewayserver.New(newLiteGatewayCore(admissionService, pipeline, authenticator, toolCalls, foundation.store.A2ATask, egressClient, foundation.secretProvider, federatedAuth, options.Profile.Allows(CapabilityFederation), maxBodyBytes), gatewayserver.Config{
+	var userContextVerifier *usercontext.Verifier
+	if secret := os.Getenv("LITEAIG_USER_CONTEXT_SECRET"); secret != "" {
+		verifier, verifierErr := usercontext.New([]byte(secret))
+		if verifierErr != nil {
+			return nil, fmt.Errorf("user context secret: %w", verifierErr)
+		}
+		userContextVerifier = verifier
+	}
+	gatewayServer := gatewayserver.New(newLiteGatewayCore(admissionService, pipeline, authenticator, toolCalls, foundation.store.A2ATask, egressClient, foundation.secretProvider, federatedAuth, options.Profile.Allows(CapabilityFederation), maxBodyBytes, userContextVerifier, foundation.store.Organization), gatewayserver.Config{
 		MaxBodyBytes:         maxBodyBytes,
 		LocalAgentCard:       options.AgentCard,
 		Middleware:           []webkit.Middleware{drainGate(lifecycle)},
@@ -1333,6 +1342,12 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	controlBackend.SetProjectsLister(capabilities.Projects)
 	controlBackend.SetCreateProject(capabilities.CreateProject)
 	controlBackend.SetProjectMembers(capabilities.ProjectMembers)
+	controlBackend.SetProjectRolesForPrincipal(capabilities.ProjectRolesForPrincipal)
+	controlBackend.SetOrgUnits(capabilities.OrgUnits)
+	controlBackend.SetCreateOrgUnit(capabilities.CreateOrgUnit)
+	controlBackend.SetOrganizationUsers(capabilities.OrganizationUsers)
+	controlBackend.SetCreateOrganizationUser(capabilities.CreateOrganizationUser)
+	controlBackend.SetAssignOrganizationUser(capabilities.AssignOrganizationUser)
 	controlBackend.SetUpsertProjectMember(capabilities.UpsertProjectMember)
 	controlBackend.SetRemoveProjectMember(capabilities.RemoveProjectMember)
 	controlBackend.SetPricingRepository(foundation.store.Pricing)
@@ -2256,6 +2271,138 @@ func (b *liteCapabilities) CreateProject(ctx context.Context, scope tenancy.Tena
 	}, nil
 }
 
+func (b *liteCapabilities) OrgUnits(ctx context.Context, scope tenancy.TenantScope) ([]backend.OrgUnitView, error) {
+	units, err := b.organization.ListOrgUnits(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]backend.OrgUnitView, 0, len(units))
+	for _, unit := range units {
+		result = append(result, backend.OrgUnitView{ID: unit.ID, ParentID: unit.ParentID, Name: unit.Name, Code: unit.Code, Path: unit.Path, Status: unit.Status})
+	}
+	return result, nil
+}
+
+func (b *liteCapabilities) CreateOrgUnit(ctx context.Context, scope tenancy.TenantScope, input backend.OrgUnitInput, actorID string) (backend.OrgUnitView, error) {
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return backend.OrgUnitView{}, errors.New("org unit name is required")
+	}
+	parentPath := ""
+	if input.ParentID != "" {
+		parent, err := b.organization.GetOrgUnit(ctx, scope, input.ParentID)
+		if err != nil {
+			return backend.OrgUnitView{}, err
+		}
+		parentPath = parent.Path
+	}
+	segment := strings.TrimSpace(input.Code)
+	if segment == "" {
+		segment = name
+	}
+	segment = strings.Trim(strings.ReplaceAll(segment, "/", "-"), " ")
+	id, err := b.ids.New()
+	if err != nil {
+		return backend.OrgUnitView{}, err
+	}
+	unit := organization.OrgUnit{ID: id, TenantID: scope.TenantID, ParentID: input.ParentID, Name: name, Code: input.Code, Path: strings.TrimRight(parentPath, "/") + "/" + segment, Status: "active", CreatedAt: b.clock.Now()}
+	if err := b.organization.CreateOrgUnit(ctx, scope, unit); err != nil {
+		return backend.OrgUnitView{}, err
+	}
+	if b.auditEvent != nil {
+		if err := b.auditEvent(ctx, scope.TenantID, actorID, "organization.org_unit.create", "org_unit", unit.ID); err != nil {
+			return backend.OrgUnitView{}, err
+		}
+	}
+	return backend.OrgUnitView{ID: unit.ID, ParentID: unit.ParentID, Name: unit.Name, Code: unit.Code, Path: unit.Path, Status: unit.Status}, nil
+}
+
+func (b *liteCapabilities) OrganizationUsers(ctx context.Context, scope tenancy.TenantScope) ([]backend.OrganizationUserView, error) {
+	users, err := b.organization.ListUsers(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	now := b.clock.Now()
+	result := make([]backend.OrganizationUserView, 0, len(users))
+	for _, user := range users {
+		view, err := b.organizationUserView(ctx, scope, user, now)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, view)
+	}
+	return result, nil
+}
+
+func (b *liteCapabilities) CreateOrganizationUser(ctx context.Context, scope tenancy.TenantScope, input backend.OrganizationUserInput, actorID string) (backend.OrganizationUserView, error) {
+	displayName := strings.TrimSpace(input.DisplayName)
+	if displayName == "" {
+		return backend.OrganizationUserView{}, errors.New("display name is required")
+	}
+	id, err := b.ids.New()
+	if err != nil {
+		return backend.OrganizationUserView{}, err
+	}
+	user := organization.User{ID: id, DisplayName: displayName, Email: strings.TrimSpace(input.Email), Status: "active", CreatedAt: b.clock.Now()}
+	if err := b.organization.CreateTenantUser(ctx, scope, user); err != nil {
+		return backend.OrganizationUserView{}, err
+	}
+	if b.auditEvent != nil {
+		if err := b.auditEvent(ctx, scope.TenantID, actorID, "organization.user.create", "organization_user", user.ID); err != nil {
+			return backend.OrganizationUserView{}, err
+		}
+	}
+	return backend.OrganizationUserView{ID: user.ID, DisplayName: user.DisplayName, Email: user.Email, Status: user.Status}, nil
+}
+
+func (b *liteCapabilities) AssignOrganizationUser(ctx context.Context, scope tenancy.TenantScope, userID string, input backend.OrganizationAssignmentInput, actorID string) (backend.OrganizationUserView, error) {
+	if input.OrgUnitID == "" {
+		return backend.OrganizationUserView{}, errors.New("org unit id is required")
+	}
+	user, err := b.organization.GetUser(ctx, scope, userID)
+	if err != nil {
+		return backend.OrganizationUserView{}, err
+	}
+	if _, err := b.organization.GetOrgUnit(ctx, scope, input.OrgUnitID); err != nil {
+		return backend.OrganizationUserView{}, err
+	}
+	now := b.clock.Now()
+	id, err := b.ids.New()
+	if err != nil {
+		return backend.OrganizationUserView{}, err
+	}
+	assignment := organization.UserOrgAssignment{ID: id, TenantID: scope.TenantID, UserID: userID, OrgUnitID: input.OrgUnitID, IsPrimary: input.IsPrimary, ValidFrom: now, CreatedAt: now}
+	if err := b.organization.AssignUser(ctx, scope, assignment); err != nil {
+		return backend.OrganizationUserView{}, err
+	}
+	if b.auditEvent != nil {
+		if err := b.auditEvent(ctx, scope.TenantID, actorID, "organization.user.assign", "organization_user", userID); err != nil {
+			return backend.OrganizationUserView{}, err
+		}
+	}
+	return b.organizationUserView(ctx, scope, *user, now)
+}
+
+func (b *liteCapabilities) organizationUserView(ctx context.Context, scope tenancy.TenantScope, user organization.User, at time.Time) (backend.OrganizationUserView, error) {
+	view := backend.OrganizationUserView{ID: user.ID, DisplayName: user.DisplayName, Email: user.Email, Status: user.Status}
+	assignment, err := b.organization.ActiveAssignment(ctx, scope, user.ID, at)
+	if errors.Is(err, tenancy.ErrNotFound) || assignment == nil {
+		return view, nil
+	}
+	if err != nil {
+		return backend.OrganizationUserView{}, err
+	}
+	view.OrgUnitID = assignment.OrgUnitID
+	validFrom := assignment.ValidFrom
+	view.ValidFrom = &validFrom
+	if unit, unitErr := b.organization.GetOrgUnit(ctx, scope, assignment.OrgUnitID); unitErr == nil && unit != nil {
+		view.OrgUnitName = unit.Name
+		view.OrgPath = unit.Path
+		view.CostCenterID = unit.CostCenterID
+	}
+	return view, nil
+}
+
 func (b *liteCapabilities) ProjectMembers(ctx context.Context, scope tenancy.TenantScope, projectID string) ([]backend.ProjectMemberView, error) {
 	members, err := b.organization.ListProjectMembers(ctx, scope, projectID)
 	if err != nil {
@@ -2272,9 +2419,30 @@ func (b *liteCapabilities) ProjectMembers(ctx context.Context, scope tenancy.Ten
 	return result, nil
 }
 
+func (b *liteCapabilities) ProjectRolesForPrincipal(ctx context.Context, scope tenancy.TenantScope, principalID string) (map[string]string, error) {
+	return b.organization.ListProjectRolesForPrincipal(ctx, scope, principalID)
+}
+
 func (b *liteCapabilities) UpsertProjectMember(ctx context.Context, scope tenancy.TenantScope, projectID string, input backend.ProjectMemberInput, actorID string) (backend.ProjectMemberView, error) {
 	if projectID == "" || input.PrincipalID == "" {
 		return backend.ProjectMemberView{}, errors.New("project id and principal id are required")
+	}
+	members, err := b.organization.ListProjectMembers(ctx, scope, projectID)
+	if err != nil {
+		return backend.ProjectMemberView{}, err
+	}
+	admins := 0
+	for _, member := range members {
+		if member.Role == "project_admin" {
+			admins++
+		}
+	}
+	if input.Role != "project_admin" && admins <= 1 {
+		for _, member := range members {
+			if member.PrincipalID == input.PrincipalID && member.Role == "project_admin" {
+				return backend.ProjectMemberView{}, errors.New("cannot demote the last project administrator")
+			}
+		}
 	}
 	now := b.clock.Now()
 	member := organization.ProjectMember{

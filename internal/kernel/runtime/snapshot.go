@@ -150,6 +150,8 @@ type BudgetPolicy struct {
 	TenantID    string
 	ProjectID   string // empty for tenant-scope windows
 	KeyID       string // empty unless key-scoped
+	UserID      string // empty unless trusted user-scoped
+	OrgUnitID   string // empty unless trusted org-unit-scoped
 	WindowHours int64
 	TokenLimit  float64
 	Mode        string // hard|soft

@@ -75,7 +75,7 @@ func CompileWithSystemDefaultsAndAPIKeysAndProjectGrants(system SystemConfig, do
 		}
 	}
 	for _, item := range document.BudgetPolicies {
-		data.BudgetPolicies = append(data.BudgetPolicies, runtime.BudgetPolicy{ID: item.ID, TenantID: item.TenantID, ProjectID: item.ProjectID, KeyID: item.KeyID, WindowHours: item.WindowHours, TokenLimit: item.TokenLimit, Mode: item.Mode, Consistency: item.Consistency})
+		data.BudgetPolicies = append(data.BudgetPolicies, runtime.BudgetPolicy{ID: item.ID, TenantID: item.TenantID, ProjectID: item.ProjectID, KeyID: item.KeyID, UserID: item.UserID, OrgUnitID: item.OrgUnitID, WindowHours: item.WindowHours, TokenLimit: item.TokenLimit, Mode: item.Mode, Consistency: item.Consistency})
 	}
 	for _, item := range document.CredentialPools {
 		members := make([]runtime.PoolMember, 0, len(item.Members))

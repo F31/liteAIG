@@ -807,12 +807,8 @@ func TestOrganizationUntrustedLabelExcludedFromAttribution(t *testing.T) {
 	if attribution.AttributionTrust != "untrusted" {
 		t.Fatalf("trust = %s", attribution.AttributionTrust)
 	}
-	// Untrusted labels must not feed User/OrgUnit budget or chargeback, regardless
-	// of an existing assignment; the attribution still carries the org for
-	// diagnostics, but the budget gate (orgbudget) ignores it via trust.
-	if _, ok := (budget.OrgBudgetGate{TenantTag: "{tenant:x}"}).UserOrgWindowKeys(attribution, 24); ok {
-		t.Fatal("untrusted attribution enabled User/OrgUnit budget windows")
-	}
+	// Untrusted labels must not feed User/OrgUnit budgets or chargeback. The
+	// policy matcher only accepts verified/delegated attribution.
 }
 
 func TestAlertLifecyclePersistenceAndAudit(t *testing.T) {

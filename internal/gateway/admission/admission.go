@@ -64,7 +64,7 @@ func (s *Service) Admit(ctx context.Context, input Input) (*kernel.RequestContex
 		principalID = authenticated.Principal.ServiceAccountID
 	}
 	interactionContext := &interaction.Context{Kind: interaction.KindModel, Protocol: input.Protocol, TenantID: authenticated.Principal.TenantID, ProjectID: authenticated.Principal.ProjectID, SessionID: input.Request.SessionID, TaskID: input.Request.TaskID, RootTaskID: input.Request.RootTaskID, ParentTaskID: input.Request.ParentTaskID, Caller: interaction.PrincipalRef{Type: authenticated.Principal.Type, ID: principalID}, Target: interaction.ResourceRef{Type: "logical_model", ID: input.Request.Model}}
-	return &kernel.RequestContext{RequestID: requestID, ReceivedAt: s.clock.Now(), Snapshot: authenticated.Snapshot, Interaction: interactionContext, Request: input.Request, Key: authenticated.Key}, nil
+	return &kernel.RequestContext{RequestID: requestID, ReceivedAt: s.clock.Now(), Snapshot: authenticated.Snapshot, Interaction: interactionContext, Request: input.Request, Key: authenticated.Key, AttributionTrust: authenticated.Principal.AttributionTrust}, nil
 }
 func modelAllowed(values []string, model string) bool {
 	if len(values) == 0 {

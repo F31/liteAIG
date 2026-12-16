@@ -129,6 +129,7 @@ type fakeBackend struct {
 	defaultRulesImported  bool
 	revokeKeyCalls        int
 	federationReviewCalls int
+	projectRoles          map[string]string
 }
 
 func (b *fakeBackend) Setup(context.Context, json.RawMessage) (WizardSetupResponse, error) {
@@ -158,8 +159,26 @@ func (b *fakeBackend) Projects(_ context.Context, s tenancy.TenantScope) ([]Proj
 func (b *fakeBackend) CreateProject(context.Context, tenancy.TenantScope, ProjectCreateInput) (ProjectSummary, error) {
 	return ProjectSummary{ID: "project"}, nil
 }
+func (b *fakeBackend) OrgUnits(context.Context, tenancy.TenantScope) ([]OrgUnitView, error) {
+	return []OrgUnitView{{ID: "org", Name: "Org", Path: "/org", Status: "active"}}, nil
+}
+func (b *fakeBackend) CreateOrgUnit(context.Context, tenancy.TenantScope, OrgUnitInput, string) (OrgUnitView, error) {
+	return OrgUnitView{ID: "org", Name: "Org", Path: "/org", Status: "active"}, nil
+}
+func (b *fakeBackend) OrganizationUsers(context.Context, tenancy.TenantScope) ([]OrganizationUserView, error) {
+	return []OrganizationUserView{{ID: "user", DisplayName: "User", Status: "active", OrgUnitID: "org"}}, nil
+}
+func (b *fakeBackend) CreateOrganizationUser(context.Context, tenancy.TenantScope, OrganizationUserInput, string) (OrganizationUserView, error) {
+	return OrganizationUserView{ID: "user", DisplayName: "User", Status: "active"}, nil
+}
+func (b *fakeBackend) AssignOrganizationUser(context.Context, tenancy.TenantScope, string, OrganizationAssignmentInput, string) (OrganizationUserView, error) {
+	return OrganizationUserView{ID: "user", DisplayName: "User", Status: "active", OrgUnitID: "org"}, nil
+}
 func (b *fakeBackend) ProjectMembers(context.Context, tenancy.TenantScope, string) ([]ProjectMemberView, error) {
 	return []ProjectMemberView{}, nil
+}
+func (b *fakeBackend) ProjectRolesForPrincipal(context.Context, tenancy.TenantScope, string) (map[string]string, error) {
+	return b.projectRoles, nil
 }
 func (b *fakeBackend) UpsertProjectMember(context.Context, tenancy.TenantScope, string, ProjectMemberInput, string) (ProjectMemberView, error) {
 	return ProjectMemberView{ProjectID: "project", PrincipalID: "principal", Role: "project_viewer"}, nil

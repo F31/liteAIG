@@ -16,4 +16,16 @@ test("V2 navigation follows profile capability boundaries", () => {
       .flatMap((group) => group.items)
       .some((item) => item.key === "compliance"),
   ).toBe(true);
+  const tenantAdmin = visibleNavigation("enterprise", "tenant_admin");
+  const systemAdmin = visibleNavigation("enterprise", "system_admin");
+  expect(
+    tenantAdmin
+      .flatMap((group) => group.items)
+      .some((item) => item.key === "system-config"),
+  ).toBe(false);
+  expect(
+    systemAdmin
+      .flatMap((group) => group.items)
+      .some((item) => item.key === "system-config"),
+  ).toBe(true);
 });

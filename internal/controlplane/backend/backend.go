@@ -128,6 +128,7 @@ type ControlBackend struct {
 	createProject              func(context.Context, tenancy.TenantScope, ProjectCreateInput) (ProjectSummary, error)
 	listProjects               func(context.Context, tenancy.TenantScope) ([]ProjectSummary, error)
 	listProjectMembers         func(context.Context, tenancy.TenantScope, string) ([]ProjectMemberView, error)
+	projectRolesForPrincipal   func(context.Context, tenancy.TenantScope, string) (map[string]string, error)
 	upsertProjectMember        func(context.Context, tenancy.TenantScope, string, ProjectMemberInput, string) (ProjectMemberView, error)
 	removeProjectMember        func(context.Context, tenancy.TenantScope, string, string, string) error
 	listProjectModelGrants     func(context.Context, tenancy.TenantScope, string) ([]ProjectModelGrantView, error)
@@ -136,6 +137,11 @@ type ControlBackend struct {
 	listProjectPriceOverrides  func(context.Context, tenancy.TenantScope, string) ([]ProjectPriceOverrideView, error)
 	upsertProjectPriceOverride func(context.Context, tenancy.TenantScope, string, ProjectPriceOverrideInput, string) (ProjectPriceOverrideView, error)
 	removeProjectPriceOverride func(context.Context, tenancy.TenantScope, string, string, string) error
+	orgUnits                   func(context.Context, tenancy.TenantScope) ([]OrgUnitView, error)
+	createOrgUnit              func(context.Context, tenancy.TenantScope, OrgUnitInput, string) (OrgUnitView, error)
+	organizationUsers          func(context.Context, tenancy.TenantScope) ([]OrganizationUserView, error)
+	createOrganizationUser     func(context.Context, tenancy.TenantScope, OrganizationUserInput, string) (OrganizationUserView, error)
+	assignOrganizationUser     func(context.Context, tenancy.TenantScope, string, OrganizationAssignmentInput, string) (OrganizationUserView, error)
 	listTenants                func(context.Context) ([]TenantSummary, error)
 	createTenant               func(context.Context, TenantCreateInput, string) (TenantSummary, error)
 	updateTenantStatus         func(context.Context, string, TenantStatusInput, string) (TenantSummary, error)
@@ -427,6 +433,61 @@ func (b *ControlBackend) CreateKey(ctx context.Context, scope tenancy.TenantScop
 	return b.createKey(ctx, scope, input, actorID)
 }
 
+func (b *ControlBackend) OrgUnits(ctx context.Context, scope tenancy.TenantScope) ([]OrgUnitView, error) {
+	if b.orgUnits == nil {
+		return nil, errNotWired
+	}
+	return b.orgUnits(ctx, scope)
+}
+
+func (b *ControlBackend) SetOrgUnits(fn func(context.Context, tenancy.TenantScope) ([]OrgUnitView, error)) {
+	b.orgUnits = fn
+}
+
+func (b *ControlBackend) CreateOrgUnit(ctx context.Context, scope tenancy.TenantScope, input OrgUnitInput, actorID string) (OrgUnitView, error) {
+	if b.createOrgUnit == nil {
+		return OrgUnitView{}, errNotWired
+	}
+	return b.createOrgUnit(ctx, scope, input, actorID)
+}
+
+func (b *ControlBackend) SetCreateOrgUnit(fn func(context.Context, tenancy.TenantScope, OrgUnitInput, string) (OrgUnitView, error)) {
+	b.createOrgUnit = fn
+}
+
+func (b *ControlBackend) OrganizationUsers(ctx context.Context, scope tenancy.TenantScope) ([]OrganizationUserView, error) {
+	if b.organizationUsers == nil {
+		return nil, errNotWired
+	}
+	return b.organizationUsers(ctx, scope)
+}
+
+func (b *ControlBackend) SetOrganizationUsers(fn func(context.Context, tenancy.TenantScope) ([]OrganizationUserView, error)) {
+	b.organizationUsers = fn
+}
+
+func (b *ControlBackend) CreateOrganizationUser(ctx context.Context, scope tenancy.TenantScope, input OrganizationUserInput, actorID string) (OrganizationUserView, error) {
+	if b.createOrganizationUser == nil {
+		return OrganizationUserView{}, errNotWired
+	}
+	return b.createOrganizationUser(ctx, scope, input, actorID)
+}
+
+func (b *ControlBackend) SetCreateOrganizationUser(fn func(context.Context, tenancy.TenantScope, OrganizationUserInput, string) (OrganizationUserView, error)) {
+	b.createOrganizationUser = fn
+}
+
+func (b *ControlBackend) AssignOrganizationUser(ctx context.Context, scope tenancy.TenantScope, userID string, input OrganizationAssignmentInput, actorID string) (OrganizationUserView, error) {
+	if b.assignOrganizationUser == nil {
+		return OrganizationUserView{}, errNotWired
+	}
+	return b.assignOrganizationUser(ctx, scope, userID, input, actorID)
+}
+
+func (b *ControlBackend) SetAssignOrganizationUser(fn func(context.Context, tenancy.TenantScope, string, OrganizationAssignmentInput, string) (OrganizationUserView, error)) {
+	b.assignOrganizationUser = fn
+}
+
 func (b *ControlBackend) Tenants(ctx context.Context) ([]TenantSummary, error) {
 	if b.listTenants == nil {
 		return nil, errNotWired
@@ -628,6 +689,18 @@ func (b *ControlBackend) ProjectMembers(ctx context.Context, scope tenancy.Tenan
 
 func (b *ControlBackend) SetProjectMembers(fn func(context.Context, tenancy.TenantScope, string) ([]ProjectMemberView, error)) {
 	b.listProjectMembers = fn
+}
+
+func (b *ControlBackend) ProjectRolesForPrincipal(ctx context.Context, scope tenancy.TenantScope, principalID string) (map[string]string, error) {
+	if b.projectRolesForPrincipal == nil {
+		return nil, errNotWired
+	}
+	return b.projectRolesForPrincipal(ctx, scope, principalID)
+}
+
+// SetProjectRolesForPrincipal wires project-scoped RBAC lookups for one local principal.
+func (b *ControlBackend) SetProjectRolesForPrincipal(fn func(context.Context, tenancy.TenantScope, string) (map[string]string, error)) {
+	b.projectRolesForPrincipal = fn
 }
 
 func (b *ControlBackend) UpsertProjectMember(ctx context.Context, scope tenancy.TenantScope, projectID string, input ProjectMemberInput, actorID string) (ProjectMemberView, error) {
@@ -891,7 +964,7 @@ func (b *ControlBackend) PricingVersions(ctx context.Context, scope tenancy.Tena
 	}
 	result := make([]PricingVersionView, 0, len(records))
 	for _, record := range records {
-		view := PricingVersionView{ID: record.ID, Kind: record.Kind, Version: record.Version, Status: record.Status, Currency: record.Currency, CreatedAt: record.CreatedAt, CreatedBy: record.CreatedBy}
+		view := PricingVersionView{ID: record.ID, Kind: record.Kind, Version: record.Version, Status: record.Status, Currency: record.Currency, CreatedAt: record.CreatedAt, EffectiveFrom: record.EffectiveFrom, EffectiveTo: record.EffectiveTo, CreatedBy: record.CreatedBy}
 		for _, rate := range record.Rates {
 			view.Rates = append(view.Rates, PricingRateView{Model: rate.Model, LogicalModel: rate.LogicalModel, DeploymentID: rate.DeploymentID, Currency: rate.Currency, InputPerMillion: rate.InputPerMillion, OutputPerMillion: rate.OutputPerMillion, CacheReadPerMillion: rate.CacheReadPerMillion, CacheWritePerMillion: rate.CacheWritePerMillion})
 		}
@@ -941,7 +1014,7 @@ func (b *ControlBackend) CreatePricingVersion(ctx context.Context, scope tenancy
 	if err != nil {
 		return PricingVersionView{}, err
 	}
-	return PricingVersionView{ID: created.ID, Kind: created.Kind, Version: created.Version, Status: created.Status, Currency: created.Currency, CreatedAt: created.CreatedAt, CreatedBy: created.CreatedBy, Rates: input.Rates}, nil
+	return PricingVersionView{ID: created.ID, Kind: created.Kind, Version: created.Version, Status: created.Status, Currency: created.Currency, CreatedAt: created.CreatedAt, EffectiveFrom: created.EffectiveFrom, EffectiveTo: created.EffectiveTo, CreatedBy: created.CreatedBy, Rates: input.Rates}, nil
 }
 
 func (b *ControlBackend) Profitability(ctx context.Context, scope tenancy.TenantScope, source, snapshotID string) (ProfitabilityView, error) {

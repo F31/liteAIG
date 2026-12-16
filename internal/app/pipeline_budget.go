@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/F31/liteAIG/internal/finops/budget"
+	"github.com/F31/liteAIG/internal/identity"
 	"github.com/F31/liteAIG/internal/kernel"
 	kernelerrors "github.com/F31/liteAIG/internal/kernel/errors"
 	"github.com/F31/liteAIG/internal/platform/coordination"
@@ -91,6 +92,12 @@ func budgetPolicyFor(request *kernel.RequestContext, now time.Time) (budget.Poli
 		if item.KeyID != "" && item.KeyID != request.Key.PublicID {
 			continue
 		}
+		if item.UserID != "" && (item.UserID != request.UserID || !identity.TrustedAttribution(request.AttributionTrust)) {
+			continue
+		}
+		if item.OrgUnitID != "" && (item.OrgUnitID != request.OrgUnitID || !identity.TrustedAttribution(request.AttributionTrust)) {
+			continue
+		}
 		duration := time.Duration(item.WindowHours) * time.Hour
 		if duration <= 0 {
 			continue
@@ -101,6 +108,12 @@ func budgetPolicyFor(request *kernel.RequestContext, now time.Time) (budget.Poli
 		}
 		if item.KeyID != "" {
 			score += 2
+		}
+		if item.UserID != "" {
+			score += 4
+		}
+		if item.OrgUnitID != "" {
+			score += 8
 		}
 		if score < selectedScore {
 			continue

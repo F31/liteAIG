@@ -10,15 +10,17 @@ import (
 
 // VersionRecord is one tenant-scoped immutable price version.
 type VersionRecord struct {
-	ID        string
-	TenantID  string
-	Kind      string
-	Version   int
-	Status    string
-	Currency  string
-	Rates     []Rate
-	CreatedAt time.Time
-	CreatedBy string
+	ID            string
+	TenantID      string
+	Kind          string
+	Version       int
+	Status        string
+	Currency      string
+	Rates         []Rate
+	CreatedAt     time.Time
+	EffectiveFrom time.Time
+	EffectiveTo   *time.Time
+	CreatedBy     string
 }
 
 // VersionRepository persists immutable price versions. Creating a version

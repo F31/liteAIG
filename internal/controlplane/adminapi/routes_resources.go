@@ -138,9 +138,82 @@ func (s *Server) switchTenant(c *webkit.Context) error {
 	return webkit.NewAPIError(http.StatusNotFound, "NOT_FOUND", nil)
 }
 
+type OrgUnitView = backend.OrgUnitView
+type OrgUnitInput = backend.OrgUnitInput
+type OrganizationUserView = backend.OrganizationUserView
+type OrganizationUserInput = backend.OrganizationUserInput
+type OrganizationAssignmentInput = backend.OrganizationAssignmentInput
+
+func (s *Server) orgUnits(c *webkit.Context) error {
+	value, err := s.organizationSvc.OrgUnits(c.Request().Context(), scopeOf(c))
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) createOrgUnit(c *webkit.Context) error {
+	var input OrgUnitInput
+	if err := c.Bind(&input, 1<<20); err != nil || input.Name == "" {
+		return invalidRequest()
+	}
+	value, err := s.organizationSvc.CreateOrgUnit(c.Request().Context(), scopeOf(c), input, sessionFrom(c).AdminID)
+	if err != nil {
+		return err
+	}
+	s.recordAudit(c, "organization.org_unit.create", "org_unit", value.ID)
+	return c.JSON(http.StatusOK, value)
+}
+
+func (s *Server) organizationUsers(c *webkit.Context) error {
+	value, err := s.organizationSvc.OrganizationUsers(c.Request().Context(), scopeOf(c))
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) createOrganizationUser(c *webkit.Context) error {
+	var input OrganizationUserInput
+	if err := c.Bind(&input, 1<<20); err != nil || input.DisplayName == "" {
+		return invalidRequest()
+	}
+	value, err := s.organizationSvc.CreateOrganizationUser(c.Request().Context(), scopeOf(c), input, sessionFrom(c).AdminID)
+	if err != nil {
+		return err
+	}
+	s.recordAudit(c, "organization.user.create", "organization_user", value.ID)
+	return c.JSON(http.StatusOK, value)
+}
+
+func (s *Server) assignOrganizationUser(c *webkit.Context) error {
+	var input OrganizationAssignmentInput
+	if err := c.Bind(&input, 1<<20); err != nil || input.OrgUnitID == "" {
+		return invalidRequest()
+	}
+	value, err := s.organizationSvc.AssignOrganizationUser(c.Request().Context(), scopeOf(c), c.Param("id"), input, sessionFrom(c).AdminID)
+	if err != nil {
+		return err
+	}
+	s.recordAudit(c, "organization.user.assign", "organization_user", value.ID)
+	return c.JSON(http.StatusOK, value)
+}
+
 func (s *Server) projects(c *webkit.Context) error {
 	value, err := s.projectSvc.Projects(c.Request().Context(), scopeOf(c))
-	return jsonResult(c, value, err)
+	if err != nil {
+		return err
+	}
+	session := sessionFrom(c)
+	switch session.EffectiveRole() {
+	case rbac.RoleSystemAdmin, rbac.RoleTenantAdmin:
+		return c.JSON(http.StatusOK, value)
+	}
+	roles, err := s.projectSvc.ProjectRolesForPrincipal(c.Request().Context(), scopeOf(c), session.AdminID)
+	if err != nil {
+		return err
+	}
+	filtered := make([]ProjectSummary, 0, len(value))
+	for _, project := range value {
+		if roles[project.ID] != "" {
+			filtered = append(filtered, project)
+		}
+	}
+	return c.JSON(http.StatusOK, filtered)
 }
 
 func (s *Server) createProject(c *webkit.Context) error {

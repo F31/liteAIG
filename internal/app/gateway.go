@@ -18,11 +18,13 @@ import (
 	gatewayserver "github.com/F31/liteAIG/internal/gateway/server"
 	toolgate "github.com/F31/liteAIG/internal/gateway/tool"
 	"github.com/F31/liteAIG/internal/identity"
+	"github.com/F31/liteAIG/internal/identity/usercontext"
 	"github.com/F31/liteAIG/internal/kernel"
 	"github.com/F31/liteAIG/internal/kernel/contracts"
 	kernelerrors "github.com/F31/liteAIG/internal/kernel/errors"
 	"github.com/F31/liteAIG/internal/kernel/interaction"
 	"github.com/F31/liteAIG/internal/kernel/runtime"
+	"github.com/F31/liteAIG/internal/organization"
 	"github.com/F31/liteAIG/internal/platform/egress"
 	"github.com/F31/liteAIG/internal/platform/storage/sqlrepo"
 	"github.com/F31/liteAIG/internal/tenancy"
@@ -52,6 +54,8 @@ type liteGatewayCore struct {
 	// of an API key.
 	inboundFederated  *inboundFederatedAuth
 	federationEnabled bool
+	userContext       *usercontext.Verifier
+	organization      organization.Repository
 }
 
 // inboundFederatedAuth resolves federated inbound identity: it lists the
@@ -65,11 +69,11 @@ type inboundFederatedAuth struct {
 	snapshotFor func(context.Context, string) (*runtime.TenantRuntimeSnapshot, error)
 }
 
-func newLiteGatewayCore(admissionService *admission.Service, pipeline *litePipeline, authenticator *auth.APIKeyAuthenticator, toolCalls *sqlrepo.ToolCallStore, a2aTasks *sqlrepo.A2ATaskStore, httpClient *http.Client, secrets a2aconnector.SecretResolver, federated *inboundFederatedAuth, federationEnabled bool, maxBodyBytes int64) *liteGatewayCore {
+func newLiteGatewayCore(admissionService *admission.Service, pipeline *litePipeline, authenticator *auth.APIKeyAuthenticator, toolCalls *sqlrepo.ToolCallStore, a2aTasks *sqlrepo.A2ATaskStore, httpClient *http.Client, secrets a2aconnector.SecretResolver, federated *inboundFederatedAuth, federationEnabled bool, maxBodyBytes int64, userContext *usercontext.Verifier, organizationRepo organization.Repository) *liteGatewayCore {
 	if maxBodyBytes <= 0 {
 		maxBodyBytes = gatewayMaxBodyBytes
 	}
-	return &liteGatewayCore{admission: admissionService, pipeline: pipeline, authenticator: authenticator, http: httpClient, toolCalls: toolCalls, a2aTasks: a2aTasks, connectors: newConnectorCache(), secrets: secrets, inboundFederated: federated, federationEnabled: federationEnabled, maxBodyBytes: maxBodyBytes}
+	return &liteGatewayCore{admission: admissionService, pipeline: pipeline, authenticator: authenticator, http: httpClient, toolCalls: toolCalls, a2aTasks: a2aTasks, connectors: newConnectorCache(), secrets: secrets, inboundFederated: federated, federationEnabled: federationEnabled, maxBodyBytes: maxBodyBytes, userContext: userContext, organization: organizationRepo}
 }
 
 // connectorCache reuses the stateless MCP/A2A connectors per base URL so each
@@ -127,7 +131,34 @@ func (c *liteGatewayCore) Admit(ctx context.Context, input gatewayserver.AdmitIn
 		return nil, err
 	}
 	request.Source = "gateway"
+	if err := c.applyUserContext(ctx, request, input.UserContext); err != nil {
+		return nil, err
+	}
 	return request, nil
+}
+
+func (c *liteGatewayCore) applyUserContext(ctx context.Context, request *kernel.RequestContext, token string) error {
+	if token == "" || c.userContext == nil || c.organization == nil {
+		return nil
+	}
+	claims, err := c.userContext.Verify(token)
+	if err != nil {
+		return &kernelerrors.Error{Code: "UNAUTHORIZED", Message: "invalid user context", RequestID: request.RequestID}
+	}
+	if claims.TenantRef != request.TenantID() || (claims.ProjectID != "" && claims.ProjectID != request.ProjectID()) {
+		return &kernelerrors.Error{Code: "UNAUTHORIZED", Message: "user context scope mismatch", RequestID: request.RequestID}
+	}
+	scope := tenancy.TenantScope{TenantID: request.TenantID()}
+	if _, err := c.organization.GetUser(ctx, scope, claims.Sub); err != nil {
+		return &kernelerrors.Error{Code: "UNAUTHORIZED", Message: "user context is not a tenant member", RequestID: request.RequestID}
+	}
+	attribution := organization.NewResolver(c.organization, func(string) string { return identity.AttributionVerified }).Resolve(ctx, scope, claims.Sub, c.pipeline.clock.Now())
+	request.UserID = attribution.UserID
+	request.OrgUnitID = attribution.OrgUnitID
+	request.OrgPathSnapshot = attribution.OrgPath
+	request.CostCenterID = attribution.CostCenterID
+	request.AttributionTrust = identity.AttributionVerified
+	return nil
 }
 
 func (c *liteGatewayCore) Run(ctx context.Context, request *kernel.RequestContext, writer contracts.StreamWriter) error {

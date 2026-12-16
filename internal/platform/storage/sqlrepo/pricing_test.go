@@ -39,7 +39,7 @@ func TestPricingVersionStoreLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Version != 1 || first.Status != "active" {
+	if first.Version != 1 || first.Status != "active" || first.EffectiveFrom.IsZero() || first.EffectiveTo != nil {
 		t.Fatalf("first version = %+v", first)
 	}
 	if active, err := store.ActiveVersion(ctx, scope, "reference"); err != nil || active == nil || active.Version != 1 {
@@ -53,12 +53,15 @@ func TestPricingVersionStoreLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.Version != 2 {
-		t.Fatalf("second version = %d, want 2", second.Version)
+	if second.Version != 2 || second.EffectiveFrom.IsZero() {
+		t.Fatalf("second version = %+v", second)
 	}
 	versions, err := store.ListVersions(ctx, scope, "reference")
 	if err != nil || len(versions) != 2 || versions[0].Status != "active" || versions[1].Status != "archived" {
 		t.Fatalf("versions=%+v err=%v", versions, err)
+	}
+	if versions[0].EffectiveTo != nil || versions[1].EffectiveTo == nil {
+		t.Fatalf("effective windows=%+v", versions)
 	}
 	override := pricing.ProjectPriceOverride{TenantID: tenantID, ProjectID: "00000000-0000-4000-8000-000000000202", LogicalModel: "chat", Currency: "USD", InputPerMillion: 1, OutputPerMillion: 2, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	if err := store.UpsertProjectPriceOverride(ctx, scope, override); err != nil {
@@ -77,6 +80,10 @@ func TestPricingVersionStoreLifecycle(t *testing.T) {
 	}
 	if status[first.ID] != "active" || status[second.ID] != "archived" {
 		t.Fatalf("activated statuses=%+v", status)
+	}
+	reactivated, err := store.ActiveVersion(ctx, scope, "reference")
+	if err != nil || reactivated == nil || reactivated.ID != first.ID || reactivated.EffectiveTo != nil {
+		t.Fatalf("reactivated=%+v err=%v", reactivated, err)
 	}
 	overrides, err := store.ListProjectPriceOverrides(ctx, scope, override.ProjectID)
 	if err != nil || len(overrides) != 1 || overrides[0].LogicalModel != "chat" {

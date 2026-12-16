@@ -4,6 +4,7 @@ export type V2NavItem = {
   zh: string;
   en: string;
   enterprise?: boolean;
+  systemOnly?: boolean;
 };
 
 export type V2NavGroup = {
@@ -39,6 +40,13 @@ export const v2Navigation: V2NavGroup[] = [
         path: "/agents",
         zh: "Agent 与工具",
         en: "Agents & tools",
+      },
+      {
+        key: "federation",
+        path: "/federation",
+        zh: "Agent 联邦",
+        en: "Agent federation",
+        enterprise: true,
       },
     ],
   },
@@ -79,6 +87,13 @@ export const v2Navigation: V2NavGroup[] = [
         zh: "健康与熔断",
         en: "Health & circuits",
       },
+      {
+        key: "agent-graph",
+        path: "/agent-graph",
+        zh: "Agent 调用图",
+        en: "Agent graph",
+        enterprise: true,
+      },
     ],
   },
   {
@@ -107,8 +122,14 @@ export const v2Navigation: V2NavGroup[] = [
       {
         key: "users",
         path: "/users",
-        zh: "部门与用户",
-        en: "Departments & users",
+        zh: "本地用户",
+        en: "Local users",
+      },
+      {
+        key: "organization",
+        path: "/organization",
+        zh: "组织与归属",
+        en: "Organization & attribution",
       },
     ],
   },
@@ -124,6 +145,13 @@ export const v2Navigation: V2NavGroup[] = [
       },
       { key: "config", path: "/config", zh: "配置变更", en: "Config changes" },
       { key: "audit", path: "/audit", zh: "审计日志", en: "Audit" },
+      {
+        key: "retention",
+        path: "/audit-retention",
+        zh: "审计保留",
+        en: "Audit retention",
+        enterprise: true,
+      },
       { key: "settings", path: "/settings", zh: "系统设置", en: "Settings" },
       {
         key: "compliance",
@@ -139,17 +167,37 @@ export const v2Navigation: V2NavGroup[] = [
     en: "Platform",
     platform: true,
     items: [
-      { key: "tenants", path: "/tenants", zh: "租户管理", en: "Tenants" },
+      {
+        key: "tenants",
+        path: "/tenants",
+        zh: "租户管理",
+        en: "Tenants",
+        systemOnly: true,
+      },
+      {
+        key: "system-config",
+        path: "/system-config",
+        zh: "系统配置",
+        en: "System config",
+        systemOnly: true,
+      },
     ],
   },
 ];
 
-export function visibleNavigation(profile?: string): V2NavGroup[] {
+export function visibleNavigation(
+  profile?: string,
+  role?: string,
+): V2NavGroup[] {
   const enterprise = profile === "enterprise";
   return v2Navigation
     .filter((group) => !group.platform || profile !== "lite")
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => !item.enterprise || enterprise),
+      items: group.items.filter(
+        (item) =>
+          (!item.enterprise || enterprise) &&
+          (!item.systemOnly || role === "system_admin"),
+      ),
     }));
 }

@@ -67,6 +67,7 @@ type Server struct {
 	setupSvc          SetupService
 	tenantSvc         TenantService
 	projectSvc        ProjectService
+	organizationSvc   OrganizationService
 	dashboardSvc      DashboardService
 	keySvc            KeyService
 	configSvc         ConfigService
@@ -119,6 +120,7 @@ func New(svc Services, authorizer Authorizer) *Server {
 		setupSvc:           svc.Setup,
 		tenantSvc:          svc.Tenant,
 		projectSvc:         svc.Project,
+		organizationSvc:    svc.Organization,
 		dashboardSvc:       svc.Dashboard,
 		keySvc:             svc.Key,
 		configSvc:          svc.Config,
@@ -374,6 +376,32 @@ func (s *Server) requirePermission(permission string) webkit.Middleware {
 	}
 }
 
+// requireProjectPermission enforces project-scoped RBAC for sessions that are
+// not tenant/system admins. Tenant/system admins retain tenant-wide authority.
+func (s *Server) requireProjectPermission(permission string) webkit.Middleware {
+	return func(next webkit.Handler) webkit.Handler {
+		return func(c *webkit.Context) error {
+			session := sessionFrom(c)
+			switch session.EffectiveRole() {
+			case rbac.RoleSystemAdmin, rbac.RoleTenantAdmin:
+				return next(c)
+			}
+			projectID := c.Param("id")
+			if projectID == "" {
+				return webkit.NewAPIError(http.StatusForbidden, "ROLE_FORBIDDEN", nil)
+			}
+			roles, err := s.projectSvc.ProjectRolesForPrincipal(c.Request().Context(), scopeOf(c), session.AdminID)
+			if err != nil {
+				return err
+			}
+			if err := rbac.ProjectRequire(roles[projectID], permission); err != nil {
+				return webkit.NewAPIError(http.StatusForbidden, "ROLE_FORBIDDEN", nil)
+			}
+			return next(c)
+		}
+	}
+}
+
 func (s *Server) rateLimitAdmin(next webkit.Handler) webkit.Handler {
 	return func(c *webkit.Context) error {
 		limiter := s.adminLimiter
@@ -481,15 +509,21 @@ func (s *Server) registerRoutes() {
 	session.Handle("POST /session/tenant", s.switchTenant)
 	read.Handle("GET /projects", s.projects)
 	admin.Handle("POST /projects", s.createProject)
-	read.Handle("GET /projects/{id}/members", s.projectMembers)
-	admin.Handle("POST /projects/{id}/members", s.upsertProjectMember)
-	admin.Handle("DELETE /projects/{id}/members/{principalId}", s.removeProjectMember)
-	read.Handle("GET /projects/{id}/models", s.projectModelGrants)
-	admin.Handle("POST /projects/{id}/models", s.upsertProjectModelGrant)
-	admin.Handle("DELETE /projects/{id}/models/{model}", s.removeProjectModelGrant)
-	read.Handle("GET /projects/{id}/price-overrides", s.projectPriceOverrides)
-	admin.Handle("POST /projects/{id}/price-overrides", s.upsertProjectPriceOverride)
-	admin.Handle("DELETE /projects/{id}/price-overrides/{model}", s.removeProjectPriceOverride)
+	read.Handle("GET /organization/org-units", s.orgUnits)
+	admin.Handle("POST /organization/org-units", s.createOrgUnit)
+	read.Handle("GET /organization/users", s.organizationUsers)
+	admin.Handle("POST /organization/users", s.createOrganizationUser)
+	admin.Handle("POST /organization/users/{id}/assignment", s.assignOrganizationUser)
+	project := e.Group("/api/admin", s.requireAuth, s.requireTenantScope, s.rateLimitAdmin)
+	read.Handle("GET /projects/{id}/members", s.projectMembers, s.requireProjectPermission(rbac.PermProjectRead))
+	project.Handle("POST /projects/{id}/members", s.upsertProjectMember, s.requireProjectPermission(rbac.PermProjectMembersWrite))
+	project.Handle("DELETE /projects/{id}/members/{principalId}", s.removeProjectMember, s.requireProjectPermission(rbac.PermProjectMembersWrite))
+	read.Handle("GET /projects/{id}/models", s.projectModelGrants, s.requireProjectPermission(rbac.PermProjectRead))
+	project.Handle("POST /projects/{id}/models", s.upsertProjectModelGrant, s.requireProjectPermission(rbac.PermProjectModelsWrite))
+	project.Handle("DELETE /projects/{id}/models/{model}", s.removeProjectModelGrant, s.requireProjectPermission(rbac.PermProjectModelsWrite))
+	read.Handle("GET /projects/{id}/price-overrides", s.projectPriceOverrides, s.requireProjectPermission(rbac.PermProjectRead))
+	project.Handle("POST /projects/{id}/price-overrides", s.upsertProjectPriceOverride, s.requireProjectPermission(rbac.PermProjectPricingWrite))
+	project.Handle("DELETE /projects/{id}/price-overrides/{model}", s.removeProjectPriceOverride, s.requireProjectPermission(rbac.PermProjectPricingWrite))
 	read.Handle("GET /dashboard", s.dashboard)
 	read.Handle("GET /finops", s.finops)
 	read.Handle("GET /pricing/reference", s.pricingReference)

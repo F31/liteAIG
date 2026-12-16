@@ -22,7 +22,7 @@ func (p *PricingStore) ListVersions(ctx context.Context, scope tenancy.TenantSco
 		return nil, err
 	}
 	rows, err := p.db.QueryContext(ctx, `
-SELECT id, tenant_id, kind, version, status, currency, rates_json, created_at, created_by
+SELECT id, tenant_id, kind, version, status, currency, rates_json, created_at, effective_from, effective_to, created_by
 FROM pricing_versions WHERE tenant_id = $1 AND kind = $2 ORDER BY version DESC`, scope.TenantID, kind)
 	if err != nil {
 		return nil, fmt.Errorf("list pricing versions: %w", err)
@@ -32,14 +32,21 @@ FROM pricing_versions WHERE tenant_id = $1 AND kind = $2 ORDER BY version DESC`,
 	for rows.Next() {
 		var record pricing.VersionRecord
 		var rates string
-		var created databaseTime
-		if err := rows.Scan(&record.ID, &record.TenantID, &record.Kind, &record.Version, &record.Status, &record.Currency, &rates, &created, &record.CreatedBy); err != nil {
+		var created, effectiveFrom, effectiveTo nullableDatabaseTime
+		if err := rows.Scan(&record.ID, &record.TenantID, &record.Kind, &record.Version, &record.Status, &record.Currency, &rates, &created, &effectiveFrom, &effectiveTo, &record.CreatedBy); err != nil {
 			return nil, fmt.Errorf("scan pricing version: %w", err)
 		}
 		if err := json.Unmarshal([]byte(rates), &record.Rates); err != nil {
 			return nil, fmt.Errorf("decode pricing rates: %w", err)
 		}
 		record.CreatedAt = created.Time
+		if effectiveFrom.Valid {
+			record.EffectiveFrom = effectiveFrom.Time
+		}
+		if effectiveTo.Valid {
+			value := effectiveTo.Time
+			record.EffectiveTo = &value
+		}
 		result = append(result, record)
 	}
 	return result, rows.Err()
@@ -51,13 +58,13 @@ func (p *PricingStore) ActiveVersion(ctx context.Context, scope tenancy.TenantSc
 	}
 	var record pricing.VersionRecord
 	var rates string
-	var created databaseTime
+	var created, effectiveFrom, effectiveTo nullableDatabaseTime
 	err := p.db.QueryRowContext(ctx, `
-SELECT id, tenant_id, kind, version, status, currency, rates_json, created_at, created_by
+SELECT id, tenant_id, kind, version, status, currency, rates_json, created_at, effective_from, effective_to, created_by
 FROM pricing_versions WHERE tenant_id = $1 AND kind = $2 AND status = 'active'
 ORDER BY version DESC LIMIT 1`, scope.TenantID, kind).Scan(
 		&record.ID, &record.TenantID, &record.Kind, &record.Version, &record.Status,
-		&record.Currency, &rates, &created, &record.CreatedBy,
+		&record.Currency, &rates, &created, &effectiveFrom, &effectiveTo, &record.CreatedBy,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -69,6 +76,13 @@ ORDER BY version DESC LIMIT 1`, scope.TenantID, kind).Scan(
 		return nil, fmt.Errorf("decode pricing rates: %w", err)
 	}
 	record.CreatedAt = created.Time
+	if effectiveFrom.Valid {
+		record.EffectiveFrom = effectiveFrom.Time
+	}
+	if effectiveTo.Valid {
+		value := effectiveTo.Time
+		record.EffectiveTo = &value
+	}
 	return &record, nil
 }
 
@@ -94,16 +108,19 @@ func (p *PricingStore) CreateVersion(ctx context.Context, scope tenancy.TenantSc
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0)+1 FROM pricing_versions WHERE tenant_id=$1 AND kind=$2`, scope.TenantID, record.Kind).Scan(&record.Version); err != nil {
 		return pricing.VersionRecord{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE pricing_versions SET status='archived' WHERE tenant_id=$1 AND kind=$2 AND status='active'`, scope.TenantID, record.Kind); err != nil {
+	now := time.Now().UTC()
+	if _, err := tx.ExecContext(ctx, `UPDATE pricing_versions SET status='archived', effective_to=$3 WHERE tenant_id=$1 AND kind=$2 AND status='active'`, scope.TenantID, record.Kind, now); err != nil {
 		return pricing.VersionRecord{}, err
 	}
 	record.TenantID = scope.TenantID
 	record.Status = "active"
-	record.CreatedAt = time.Now().UTC()
+	record.CreatedAt = now
+	record.EffectiveFrom = now
+	record.EffectiveTo = nil
 	_, err = tx.ExecContext(ctx, `
-INSERT INTO pricing_versions(id, tenant_id, kind, version, status, currency, rates_json, created_at, created_by)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		record.ID, record.TenantID, record.Kind, record.Version, record.Status, record.Currency, string(rates), record.CreatedAt, record.CreatedBy)
+INSERT INTO pricing_versions(id, tenant_id, kind, version, status, currency, rates_json, created_at, effective_from, effective_to, created_by)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		record.ID, record.TenantID, record.Kind, record.Version, record.Status, record.Currency, string(rates), record.CreatedAt, record.EffectiveFrom, nil, record.CreatedBy)
 	if err != nil {
 		return pricing.VersionRecord{}, fmt.Errorf("insert pricing version: %w", err)
 	}
@@ -196,10 +213,11 @@ func (p *PricingStore) ActivateVersion(ctx context.Context, scope tenancy.Tenant
 	if exists == 0 {
 		return sql.ErrNoRows
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE pricing_versions SET status='archived' WHERE tenant_id=$1 AND kind=$2 AND status='active'`, scope.TenantID, kind); err != nil {
+	now := time.Now().UTC()
+	if _, err := tx.ExecContext(ctx, `UPDATE pricing_versions SET status='archived', effective_to=$4 WHERE tenant_id=$1 AND kind=$2 AND status='active' AND id<>$3`, scope.TenantID, kind, id, now); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE pricing_versions SET status='active' WHERE tenant_id=$1 AND kind=$2 AND id=$3`, scope.TenantID, kind, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE pricing_versions SET status='active', effective_from=$4, effective_to=NULL WHERE tenant_id=$1 AND kind=$2 AND id=$3`, scope.TenantID, kind, id, now); err != nil {
 		return err
 	}
 	return tx.Commit()

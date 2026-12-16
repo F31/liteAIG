@@ -3,6 +3,6 @@
 lite_options_fields: 47
 cli_flags: 67
 internal_top_level_modules: 26
-migrations: 55
+migrations: 57
 direct_go_dependencies: 18
 packages: 125

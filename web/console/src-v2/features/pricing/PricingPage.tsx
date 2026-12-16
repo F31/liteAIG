@@ -7,6 +7,7 @@ import {
   Input,
   InputNumber,
   message,
+  Modal,
   Select,
   Space,
   Tag,
@@ -36,7 +37,10 @@ type PricingVersion = {
   version: number;
   status: string;
   currency: string;
+  rates?: PricingRate[];
   createdAt: string;
+  effectiveFrom?: string;
+  effectiveTo?: string;
 };
 type VersionInput = {
   currency: string;
@@ -63,12 +67,18 @@ const rate = (value: number) =>
     maximumFractionDigits: 2,
   }).format(value ?? 0);
 
+const timeText = (value?: string) =>
+  value ? new Date(value).toLocaleString() : "—";
+
 export function PricingPage() {
   const { i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
   const scope = useV2Scope();
   const [form] = Form.useForm<PreviewInput>();
   const [kind, setKind] = useState("reference");
+  const [selectedVersion, setSelectedVersion] = useState<PricingVersion | null>(
+    null,
+  );
   const pricing = useQuery({
     queryKey: ["v2", "pricing-reference"],
     queryFn: () => api<PricingReference>("/api/admin/pricing/reference"),
@@ -111,6 +121,63 @@ export function PricingPage() {
     },
     onError: () => message.error(zh ? "版本切换失败" : "Activation failed"),
   });
+  const kindLabel =
+    kind === "procurement"
+      ? zh
+        ? "采购价"
+        : "Procurement"
+      : kind === "selling"
+        ? zh
+          ? "销售价"
+          : "Selling"
+        : zh
+          ? "参考价"
+          : "Reference";
+  const activeVersion = versions.data?.find(
+    (version) => version.status === "active",
+  );
+  const usingBuiltInReference = kind === "reference" && !activeVersion;
+  const activeRates = usingBuiltInReference
+    ? (pricing.data?.rates ?? [])
+    : (activeVersion?.rates ?? []);
+  const activeLabel = usingBuiltInReference
+    ? (pricing.data?.version ?? "reference")
+    : activeVersion
+      ? `v${activeVersion.version}`
+      : "—";
+  const rateColumns = [
+    { title: zh ? "模型" : "Model", dataIndex: "model", key: "model" },
+    {
+      title: zh ? "币种" : "Currency",
+      dataIndex: "currency",
+      key: "currency",
+      render: (value: string) => <Tag>{value}</Tag>,
+    },
+    {
+      title: zh ? "输入 / 百万 Token" : "Input / 1M",
+      dataIndex: "inputPerMillion",
+      key: "inputPerMillion",
+      render: (value: number) => rate(value),
+    },
+    {
+      title: zh ? "输出 / 百万 Token" : "Output / 1M",
+      dataIndex: "outputPerMillion",
+      key: "outputPerMillion",
+      render: (value: number) => rate(value),
+    },
+    {
+      title: zh ? "Cache 读 / 1M" : "Cache read / 1M",
+      dataIndex: "cacheReadPerMillion",
+      key: "cacheReadPerMillion",
+      render: (value: number) => rate(value),
+    },
+    {
+      title: zh ? "Cache 写 / 1M" : "Cache write / 1M",
+      dataIndex: "cacheWritePerMillion",
+      key: "cacheWritePerMillion",
+      render: (value: number) => rate(value),
+    },
+  ];
   const createVersion = useMutation({
     mutationFn: (values: VersionInput) =>
       api<PricingVersion>("/api/admin/pricing/versions", {
@@ -134,8 +201,8 @@ export function PricingPage() {
         title={zh ? "价格管理" : "Pricing management"}
         description={
           zh
-            ? "当前展示内置参考价。采购价、销售价、项目协议价和价格版本编辑仍待后端契约。"
-            : "Showing built-in reference prices. Procurement, selling, project overrides and editable versions still need backend contracts."
+            ? "按价格类型查看当前生效版本；版本不可变，新建并启用会归档旧版本。采购价用于成本，销售价用于计费与毛利，项目协议价在项目中心维护。"
+            : "Active price versions by kind. Versions are immutable; creating and activating a new version archives the previous one. Procurement feeds cost, selling feeds billing and margin, and project overrides live in Projects."
         }
         actions={
           <Space wrap>
@@ -149,7 +216,9 @@ export function PricingPage() {
                 { value: "selling", label: zh ? "销售价" : "Selling" },
               ]}
             />
-            <Tag color="blue">{pricing.data?.version ?? "reference"}</Tag>
+            <Tag color="blue">
+              {kindLabel} · {activeLabel}
+            </Tag>
             <Button type="primary" onClick={() => setVersionOpen(true)}>
               {zh ? "新建价格版本" : "New price version"}
             </Button>
@@ -159,56 +228,34 @@ export function PricingPage() {
       <div className="v2-panel" style={{ padding: 0 }}>
         <div style={{ padding: "16px 19px" }}>
           <h3 style={{ margin: 0 }}>
-            {zh ? "参考价格库" : "Reference price book"}
+            {zh ? `${kindLabel}当前生效价格` : `${kindLabel} active prices`}
           </h3>
         </div>
         <ServerDataTable<PricingRate>
           rowKey={(row) => `${row.model}/${row.currency}`}
-          data={pricing.data?.rates}
-          loading={pricing.isLoading}
-          error={pricing.isError ? pricing.error : undefined}
-          onRetry={() => void pricing.refetch()}
+          data={activeRates}
+          loading={
+            versions.isLoading || (usingBuiltInReference && pricing.isLoading)
+          }
+          error={
+            usingBuiltInReference && pricing.isError ? pricing.error : undefined
+          }
+          onRetry={() =>
+            usingBuiltInReference
+              ? void pricing.refetch()
+              : void versions.refetch()
+          }
           pagination={false}
-          emptyText={zh ? "暂无参考价" : "No reference prices"}
-          columns={[
-            { title: zh ? "模型" : "Model", dataIndex: "model", key: "model" },
-            {
-              title: zh ? "币种" : "Currency",
-              dataIndex: "currency",
-              key: "currency",
-              render: (value: string) => <Tag>{value}</Tag>,
-            },
-            {
-              title: zh ? "输入 / 百万 Token" : "Input / 1M",
-              dataIndex: "inputPerMillion",
-              key: "inputPerMillion",
-              render: (value: number) => rate(value),
-            },
-            {
-              title: zh ? "输出 / 百万 Token" : "Output / 1M",
-              dataIndex: "outputPerMillion",
-              key: "outputPerMillion",
-              render: (value: number) => rate(value),
-            },
-            {
-              title: zh ? "Cache 读 / 1M" : "Cache read / 1M",
-              dataIndex: "cacheReadPerMillion",
-              key: "cacheReadPerMillion",
-              render: (value: number) => rate(value),
-            },
-            {
-              title: zh ? "Cache 写 / 1M" : "Cache write / 1M",
-              dataIndex: "cacheWritePerMillion",
-              key: "cacheWritePerMillion",
-              render: (value: number) => rate(value),
-            },
-          ]}
+          emptyText={
+            zh ? "该价格类型暂无生效版本" : "No active version for this kind"
+          }
+          columns={rateColumns}
         />
       </div>
       <div className="v2-panel" style={{ padding: 0, marginTop: 16 }}>
         <div style={{ padding: "16px 19px" }}>
           <h3 style={{ margin: 0 }}>
-            {zh ? "参考价版本" : "Reference versions"}
+            {zh ? `${kindLabel}版本` : `${kindLabel} versions`}
           </h3>
         </div>
         <ServerDataTable<PricingVersion>
@@ -219,7 +266,6 @@ export function PricingPage() {
           onRetry={() => void versions.refetch()}
           pagination={false}
           columns={[
-            { title: "ID", dataIndex: "id", key: "id" },
             {
               title: zh ? "版本" : "Version",
               dataIndex: "version",
@@ -242,11 +288,43 @@ export function PricingPage() {
               key: "currency",
             },
             {
-              title: zh ? "创建时间" : "Created",
-              dataIndex: "createdAt",
-              key: "createdAt",
-              render: (value: string) =>
-                value ? new Date(value).toLocaleString() : "—",
+              title: zh ? "费率数" : "Rates",
+              dataIndex: "rates",
+              key: "rates",
+              render: (value?: PricingRate[]) => value?.length ?? 0,
+            },
+            {
+              title: zh ? "生效开始" : "Effective from",
+              dataIndex: "effectiveFrom",
+              key: "effectiveFrom",
+              render: (value?: string) => timeText(value),
+            },
+            {
+              title: zh ? "生效结束" : "Effective to",
+              dataIndex: "effectiveTo",
+              key: "effectiveTo",
+              render: (value?: string) =>
+                value ? timeText(value) : zh ? "当前生效" : "Current",
+            },
+            {
+              title: zh ? "操作" : "Actions",
+              key: "actions",
+              render: (_: unknown, row: PricingVersion) => (
+                <Space>
+                  <Button type="link" onClick={() => setSelectedVersion(row)}>
+                    {zh ? "查看费率" : "View rates"}
+                  </Button>
+                  {row.status === "archived" ? (
+                    <Button
+                      type="link"
+                      loading={activateVersion.isPending}
+                      onClick={() => activateVersion.mutate(row.id)}
+                    >
+                      {zh ? "启用" : "Activate"}
+                    </Button>
+                  ) : null}
+                </Space>
+              ),
             },
           ]}
         />
@@ -307,8 +385,8 @@ export function PricingPage() {
         {preview.isError ? (
           <Typography.Text type="danger">
             {zh
-              ? "无法解析模型或缺少参考价"
-              : "Model or reference price unavailable"}
+              ? "无法解析模型或缺少该类型价格"
+              : "Model or price for this kind is unavailable"}
           </Typography.Text>
         ) : null}
         {preview.data ? (
@@ -326,14 +404,16 @@ export function PricingPage() {
           style={{ marginBottom: 0, marginTop: 16 }}
         >
           {zh
-            ? "预演基于当前逻辑模型的路由和内置参考价；采购价、销售价、项目协议价、价格版本编辑仍待实现。"
-            : "Preview uses the current logical model route and built-in reference price. Procurement, selling, project overrides and editable versions are still pending."}
+            ? "预演使用当前逻辑模型、路由和所选价格类型；销售价会优先应用项目价格覆盖。"
+            : "Preview uses the current logical model route and the selected price kind. Selling-price preview applies project overrides first."}
         </Typography.Paragraph>
       </div>
 
       <FormDrawer<VersionInput>
         open={versionOpen}
-        title={zh ? "新建参考价版本" : "New reference version"}
+        title={
+          zh ? `新建${kindLabel}版本` : `New ${kindLabel.toLowerCase()} version`
+        }
         form={versionForm}
         submitting={createVersion.isPending}
         submitText={zh ? "创建并启用" : "Create & activate"}
@@ -433,6 +513,58 @@ export function PricingPage() {
           )}
         </Form.List>
       </FormDrawer>
+
+      <Modal
+        open={selectedVersion !== null}
+        title={
+          selectedVersion
+            ? zh
+              ? `${kindLabel} v${selectedVersion.version}`
+              : `${kindLabel} v${selectedVersion.version}`
+            : ""
+        }
+        width={920}
+        footer={
+          <Button onClick={() => setSelectedVersion(null)}>
+            {zh ? "关闭" : "Close"}
+          </Button>
+        }
+        onCancel={() => setSelectedVersion(null)}
+      >
+        {selectedVersion ? (
+          <>
+            <Space wrap style={{ marginBottom: 16 }}>
+              <Tag
+                color={
+                  selectedVersion.status === "active" ? "green" : "default"
+                }
+              >
+                {selectedVersion.status}
+              </Tag>
+              <Tag>{selectedVersion.currency}</Tag>
+              <Typography.Text type="secondary">
+                {zh ? "生效开始" : "Effective from"}:{" "}
+                {timeText(selectedVersion.effectiveFrom)}
+              </Typography.Text>
+              <Typography.Text type="secondary">
+                {zh ? "生效结束" : "Effective to"}:{" "}
+                {selectedVersion.effectiveTo
+                  ? timeText(selectedVersion.effectiveTo)
+                  : zh
+                    ? "当前生效"
+                    : "Current"}
+              </Typography.Text>
+            </Space>
+            <ServerDataTable<PricingRate>
+              rowKey={(row) => `${row.model}/${row.currency}`}
+              data={selectedVersion.rates ?? []}
+              pagination={false}
+              emptyText={zh ? "该版本没有费率" : "No rates in this version"}
+              columns={rateColumns}
+            />
+          </>
+        ) : null}
+      </Modal>
     </section>
   );
 }

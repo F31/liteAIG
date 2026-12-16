@@ -42,6 +42,64 @@ WHERE u.id = $2`, scope.TenantID, id).Scan(
 	return &user, nil
 }
 
+func (r *OrganizationRepository) ListUsers(ctx context.Context, scope tenancy.TenantScope) ([]organization.User, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	rows, err := r.db.QueryContext(ctx, `
+SELECT u.id, u.display_name, u.email, u.status, u.created_at
+FROM users u
+JOIN tenant_memberships tm ON tm.user_id = u.id AND tm.tenant_id = $1 AND tm.status = 'active'
+ORDER BY u.display_name, u.id`, scope.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list organization users: %w", err)
+	}
+	defer rows.Close()
+	var result []organization.User
+	for rows.Next() {
+		var user organization.User
+		var email sql.NullString
+		var created databaseTime
+		if err := rows.Scan(&user.ID, &user.DisplayName, &email, &user.Status, &created); err != nil {
+			return nil, fmt.Errorf("scan organization user: %w", err)
+		}
+		user.Email = email.String
+		user.CreatedAt = created.Time
+		result = append(result, user)
+	}
+	return result, rows.Err()
+}
+
+func (r *OrganizationRepository) CreateTenantUser(ctx context.Context, scope tenancy.TenantScope, user organization.User) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	if user.ID == "" || user.DisplayName == "" {
+		return errors.New("user id and display name are required")
+	}
+	if user.Status == "" {
+		user.Status = "active"
+	}
+	now := time.Now().UTC()
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO users(id, display_name, email, status, created_at)
+VALUES ($1, $2, $3, $4, $5)`,
+		user.ID, user.DisplayName, nullString(user.Email), user.Status, now); err != nil {
+		return fmt.Errorf("create organization user: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO tenant_memberships(tenant_id, user_id, status, joined_at)
+VALUES ($1, $2, 'active', $3)`, scope.TenantID, user.ID, now); err != nil {
+		return fmt.Errorf("create tenant membership: %w", err)
+	}
+	return tx.Commit()
+}
+
 func (r *OrganizationRepository) GetOrgUnit(ctx context.Context, scope tenancy.TenantScope, id string) (*organization.OrgUnit, error) {
 	if err := scope.Validate(); err != nil {
 		return nil, err
@@ -124,6 +182,32 @@ ORDER BY a.valid_from`, scope.TenantID, userID)
 	return result, rows.Err()
 }
 
+func (r *OrganizationRepository) ListOrgUnits(ctx context.Context, scope tenancy.TenantScope) ([]organization.OrgUnit, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	rows, err := r.db.QueryContext(ctx, `
+SELECT id, tenant_id, parent_id, name, code, cost_center_id, path, status, created_at
+FROM org_units WHERE tenant_id = $1 ORDER BY path, id`, scope.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list org units: %w", err)
+	}
+	defer rows.Close()
+	var result []organization.OrgUnit
+	for rows.Next() {
+		var unit organization.OrgUnit
+		var parent, code, costCenter sql.NullString
+		var created databaseTime
+		if err := rows.Scan(&unit.ID, &unit.TenantID, &parent, &unit.Name, &code, &costCenter, &unit.Path, &unit.Status, &created); err != nil {
+			return nil, fmt.Errorf("scan org unit: %w", err)
+		}
+		unit.ParentID, unit.Code, unit.CostCenterID = parent.String, code.String, costCenter.String
+		unit.CreatedAt = created.Time
+		result = append(result, unit)
+	}
+	return result, rows.Err()
+}
+
 func (r *OrganizationRepository) CreateOrgUnit(ctx context.Context, scope tenancy.TenantScope, unit organization.OrgUnit) error {
 	if err := scope.Validate(); err != nil {
 		return err
@@ -150,13 +234,26 @@ func (r *OrganizationRepository) AssignUser(ctx context.Context, scope tenancy.T
 	if assignment.ValidTo != nil && !assignment.ValidTo.After(assignment.ValidFrom) {
 		return errors.New("assignment valid_to must be after valid_from")
 	}
-	_, err := r.db.ExecContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+UPDATE user_org_assignments SET valid_to = $3
+WHERE tenant_id = $1 AND user_id = $2 AND valid_to IS NULL AND valid_from < $3`,
+		scope.TenantID, assignment.UserID, assignment.ValidFrom); err != nil {
+		return fmt.Errorf("close active assignments: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
 INSERT INTO user_org_assignments(id, tenant_id, user_id, org_unit_id, is_primary, valid_from, valid_to, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		assignment.ID, assignment.TenantID, assignment.UserID, assignment.OrgUnitID,
 		assignment.IsPrimary, assignment.ValidFrom, assignment.ValidTo, assignment.CreatedAt,
-	)
-	return err
+	); err != nil {
+		return fmt.Errorf("assign user: %w", err)
+	}
+	return tx.Commit()
 }
 
 func (r *OrganizationRepository) scanAssignment(row rowScanner) (*organization.UserOrgAssignment, error) {
@@ -212,6 +309,33 @@ ORDER BY created_at, principal_id`, scope.TenantID, projectID)
 		result = append(result, member)
 	}
 	return result, rows.Err()
+}
+
+// ListProjectRolesForPrincipal returns the active project roles for one local
+// principal. Missing projects are omitted.
+func (r *OrganizationRepository) ListProjectRolesForPrincipal(ctx context.Context, scope tenancy.TenantScope, principalID string) (map[string]string, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if principalID == "" {
+		return nil, tenancy.ErrNotFound
+	}
+	rows, err := r.db.QueryContext(ctx, `
+SELECT project_id, role FROM project_memberships
+WHERE tenant_id = $1 AND principal_id = $2 AND status = 'active'`, scope.TenantID, principalID)
+	if err != nil {
+		return nil, fmt.Errorf("list project roles: %w", err)
+	}
+	defer rows.Close()
+	roles := make(map[string]string)
+	for rows.Next() {
+		var projectID, role string
+		if err := rows.Scan(&projectID, &role); err != nil {
+			return nil, fmt.Errorf("scan project role: %w", err)
+		}
+		roles[projectID] = role
+	}
+	return roles, rows.Err()
 }
 
 // UpsertProjectMember creates or updates one Console principal's project role.

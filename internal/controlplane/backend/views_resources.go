@@ -81,6 +81,45 @@ type ProjectCreateInput struct {
 	AllowedDataRegions   []string `json:"allowedDataRegions"`
 }
 
+// OrgUnitView is one tenant organization unit.
+type OrgUnitView struct {
+	ID       string `json:"id"`
+	ParentID string `json:"parentId,omitempty"`
+	Name     string `json:"name"`
+	Code     string `json:"code,omitempty"`
+	Path     string `json:"path"`
+	Status   string `json:"status"`
+}
+
+type OrgUnitInput struct {
+	ParentID string `json:"parentId"`
+	Name     string `json:"name"`
+	Code     string `json:"code"`
+}
+
+// OrganizationUserView is one tenant user with its current cost attribution.
+type OrganizationUserView struct {
+	ID           string     `json:"id"`
+	DisplayName  string     `json:"displayName"`
+	Email        string     `json:"email,omitempty"`
+	Status       string     `json:"status"`
+	OrgUnitID    string     `json:"orgUnitId,omitempty"`
+	OrgUnitName  string     `json:"orgUnitName,omitempty"`
+	OrgPath      string     `json:"orgPath,omitempty"`
+	CostCenterID string     `json:"costCenterId,omitempty"`
+	ValidFrom    *time.Time `json:"validFrom,omitempty"`
+}
+
+type OrganizationUserInput struct {
+	DisplayName string `json:"displayName"`
+	Email       string `json:"email"`
+}
+
+type OrganizationAssignmentInput struct {
+	OrgUnitID string `json:"orgUnitId"`
+	IsPrimary bool   `json:"isPrimary"`
+}
+
 // ProjectMemberView is a Console principal's project-scoped role.
 type ProjectMemberView struct {
 	ProjectID   string    `json:"projectId"`

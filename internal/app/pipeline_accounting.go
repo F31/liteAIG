@@ -70,6 +70,9 @@ func (p *litePipeline) recordUsage(ctx context.Context, request *kernel.RequestC
 		AgentID:  facts.agentID,
 		Attempts: facts.attempts, RouteEvidence: facts.routeEvidence,
 		BudgetPolicyID: request.BudgetPolicyID, ReservationID: request.ReservationID,
+		UserID: request.UserID, OrgUnitID: request.OrgUnitID,
+		OrgPathSnapshot: request.OrgPathSnapshot, CostCenterID: request.CostCenterID,
+		AttributionTrust: request.AttributionTrust,
 	}
 	if request.Usage != nil {
 		value.CacheReadTokens = request.Usage.CacheReadTokens

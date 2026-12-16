@@ -44,6 +44,10 @@ type AdmitInput struct {
 	// token, and it is never populated from the JSON body. json:"-" keeps it
 	// out of any accidental serialization of the admission input.
 	Federated *FederatedTransport `json:"-"`
+	// UserContext is the signed end-user context header. It upgrades a key-bound
+	// principal with verified User/OrgUnit attribution only after signature and
+	// tenant/project checks.
+	UserContext string `json:"-"`
 }
 
 // FederatedTransport are transport-layer credentials of an inbound call as
@@ -484,7 +488,7 @@ func (s *Server) batchList(c *webkit.Context) error {
 func (s *Server) invokeBatch(w http.ResponseWriter, r *http.Request, request *interaction.UnifiedRequest, bodyBytes int64) *kernel.RequestContext {
 	applySessionHeader(r, request)
 	ctx := r.Context()
-	admitted, err := s.core.Admit(ctx, AdmitInput{Token: bearerToken(r), RemoteIP: remoteIP(r), Protocol: "openai", BodyBytes: bodyBytes, Request: request})
+	admitted, err := s.core.Admit(ctx, AdmitInput{Token: bearerToken(r), RemoteIP: remoteIP(r), Protocol: "openai", BodyBytes: bodyBytes, Request: request, UserContext: r.Header.Get("X-LiteAIG-User-Context")})
 	if err != nil {
 		writeOpenAIError(w, err, "batch")
 		return nil
@@ -541,7 +545,7 @@ func (s *Server) mcp(c *webkit.Context) error {
 		writeMCPError(w, envelope.ID, &kernelerrors.Error{Code: "INVALID_REQUEST", Message: "invalid MCP request"})
 		return nil
 	}
-	response, err := s.core.Tool(r.Context(), AdmitInput{Token: bearerToken(r), RemoteIP: remoteIP(r), Protocol: "mcp", BodyBytes: int64(len(body)), Request: request})
+	response, err := s.core.Tool(r.Context(), AdmitInput{Token: bearerToken(r), RemoteIP: remoteIP(r), Protocol: "mcp", BodyBytes: int64(len(body)), Request: request, UserContext: r.Header.Get("X-LiteAIG-User-Context")})
 	if err != nil {
 		writeMCPError(w, envelope.ID, err)
 		return nil
@@ -676,11 +680,12 @@ func (s *Server) invoke(w http.ResponseWriter, r *http.Request, request *interac
 	applySessionHeader(r, request)
 	ctx := r.Context()
 	admitted, err := s.core.Admit(ctx, AdmitInput{
-		Token:     bearerToken(r),
-		RemoteIP:  remoteIP(r),
-		Protocol:  protocol,
-		BodyBytes: bodyBytes,
-		Request:   request,
+		Token:       bearerToken(r),
+		RemoteIP:    remoteIP(r),
+		Protocol:    protocol,
+		BodyBytes:   bodyBytes,
+		Request:     request,
+		UserContext: r.Header.Get("X-LiteAIG-User-Context"),
 	})
 	if err != nil {
 		if anthropicProtocol {

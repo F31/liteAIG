@@ -39,7 +39,22 @@ const PlaygroundPage = lazy(
   () => import("../features/playground/PlaygroundPage"),
 );
 const AgentsPage = lazy(() => import("../features/agents/AgentsPage"));
+const FederationPage = lazy(
+  () => import("../features/federation/FederationPage"),
+);
+const AgentGraphPage = lazy(
+  () => import("../features/agentgraph/AgentGraphPage"),
+);
+const SystemConfigPage = lazy(
+  () => import("../features/systemconfig/SystemConfigPage"),
+);
+const AuditRetentionPage = lazy(
+  () => import("../features/retention/AuditRetentionPage"),
+);
 const UsersPage = lazy(() => import("../features/users/UsersPage"));
+const OrganizationPage = lazy(
+  () => import("../features/organization/OrganizationPage"),
+);
 const AuditPage = lazy(() => import("../features/audit/AuditPage"));
 const FinOpsPage = lazy(() => import("../features/finops/FinOpsPage"));
 const SettingsPage = lazy(() => import("../features/settings/SettingsPage"));
@@ -147,7 +162,7 @@ export function V2App({
   }
 
   const profileName = profile.data?.profile ?? "lite";
-  const nav = visibleNavigation(profileName);
+  const nav = visibleNavigation(profileName, me.data.role);
   const current = nav
     .flatMap((g) => g.items)
     .find((item) => item.path === location.pathname);
@@ -286,6 +301,46 @@ export function V2App({
             element={
               <Suspense fallback={<Spin />}>
                 <UsersPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/organization"
+            element={
+              <Suspense fallback={<Spin />}>
+                <OrganizationPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/federation"
+            element={
+              <Suspense fallback={<Spin />}>
+                <FederationPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/agent-graph"
+            element={
+              <Suspense fallback={<Spin />}>
+                <AgentGraphPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/system-config"
+            element={
+              <Suspense fallback={<Spin />}>
+                <SystemConfigPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/audit-retention"
+            element={
+              <Suspense fallback={<Spin />}>
+                <AuditRetentionPage />
               </Suspense>
             }
           />

@@ -75,12 +75,16 @@ type PrincipalAttribution struct {
 // Repository exposes tenant-scoped organization reads and effective-dated writes.
 type Repository interface {
 	GetUser(context.Context, tenancy.TenantScope, string) (*User, error)
+	ListUsers(context.Context, tenancy.TenantScope) ([]User, error)
+	CreateTenantUser(context.Context, tenancy.TenantScope, User) error
 	GetOrgUnit(context.Context, tenancy.TenantScope, string) (*OrgUnit, error)
+	ListOrgUnits(context.Context, tenancy.TenantScope) ([]OrgUnit, error)
 	ActiveAssignment(context.Context, tenancy.TenantScope, string, time.Time) (*UserOrgAssignment, error)
 	ListAssignments(context.Context, tenancy.TenantScope, string) ([]UserOrgAssignment, error)
 	CreateOrgUnit(context.Context, tenancy.TenantScope, OrgUnit) error
 	AssignUser(context.Context, tenancy.TenantScope, UserOrgAssignment) error
 	ListProjectMembers(context.Context, tenancy.TenantScope, string) ([]ProjectMember, error)
+	ListProjectRolesForPrincipal(context.Context, tenancy.TenantScope, string) (map[string]string, error)
 	UpsertProjectMember(context.Context, tenancy.TenantScope, ProjectMember) error
 	RemoveProjectMember(context.Context, tenancy.TenantScope, string, string) error
 	ListProjectModelGrants(context.Context, tenancy.TenantScope, string) ([]ProjectModelGrant, error)

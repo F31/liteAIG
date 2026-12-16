@@ -47,6 +47,10 @@ func TestProjectMembershipRepository(t *testing.T) {
 	if err != nil || len(members) != 1 || members[0].Role != "project_admin" {
 		t.Fatalf("members=%+v err=%v", members, err)
 	}
+	roles, err := repo.ListProjectRolesForPrincipal(ctx, scope, principalID)
+	if err != nil || roles[projectID] != "project_admin" {
+		t.Fatalf("roles=%+v err=%v", roles, err)
+	}
 	member.Role = "project_viewer"
 	member.UpdatedAt = now.Add(time.Minute)
 	if err := repo.UpsertProjectMember(ctx, scope, member); err != nil {
@@ -55,6 +59,10 @@ func TestProjectMembershipRepository(t *testing.T) {
 	members, err = repo.ListProjectMembers(ctx, scope, projectID)
 	if err != nil || members[0].Role != "project_viewer" {
 		t.Fatalf("members=%+v err=%v", members, err)
+	}
+	roles, err = repo.ListProjectRolesForPrincipal(ctx, scope, principalID)
+	if err != nil || roles[projectID] != "project_viewer" {
+		t.Fatalf("roles=%+v err=%v", roles, err)
 	}
 	if err := repo.RemoveProjectMember(ctx, scope, projectID, principalID); err != nil {
 		t.Fatal(err)

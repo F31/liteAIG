@@ -156,14 +156,16 @@ type ProfitabilityView struct {
 }
 
 type PricingVersionView struct {
-	ID        string            `json:"id"`
-	Kind      string            `json:"kind"`
-	Version   int               `json:"version"`
-	Status    string            `json:"status"`
-	Currency  string            `json:"currency"`
-	Rates     []PricingRateView `json:"rates"`
-	CreatedAt time.Time         `json:"createdAt"`
-	CreatedBy string            `json:"createdBy"`
+	ID            string            `json:"id"`
+	Kind          string            `json:"kind"`
+	Version       int               `json:"version"`
+	Status        string            `json:"status"`
+	Currency      string            `json:"currency"`
+	Rates         []PricingRateView `json:"rates"`
+	CreatedAt     time.Time         `json:"createdAt"`
+	EffectiveFrom time.Time         `json:"effectiveFrom,omitempty"`
+	EffectiveTo   *time.Time        `json:"effectiveTo,omitempty"`
+	CreatedBy     string            `json:"createdBy"`
 }
 
 type PricingVersionInput struct {
