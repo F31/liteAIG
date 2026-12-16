@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, type RequestRecord } from "../../lib/api/client";
 import { PageHeader } from "../../components/ui/PageHeader";
-import { ServerDataTable } from "../../components/data/ServerDataTable";
+import { ServerDataTable } from "../../components/tables/ServerDataTable";
 import { formatMoney } from "../../components/ui/MoneyDisplay";
 import { LiveTailPanel } from "./LiveTailPanel";
 import { useV2Scope } from "../../hooks/useScope";

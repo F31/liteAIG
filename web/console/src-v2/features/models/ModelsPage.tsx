@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, type RuntimeResources } from "../../lib/api/client";
 import { PageHeader } from "../../components/ui/PageHeader";
-import { ServerDataTable } from "../../components/data/ServerDataTable";
+import { ServerDataTable } from "../../components/tables/ServerDataTable";
 
 type Provider = {
   id: string;

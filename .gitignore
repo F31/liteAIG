@@ -11,7 +11,7 @@ coverage/
 *.key
 .env
 .env.*
-data/
+/data/
 __pycache__/
 *.pyc
 packages/liteaig-python/build/

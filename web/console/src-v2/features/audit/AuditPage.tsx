@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { api, type AuditRecord } from "../../lib/api/client";
 import { PageHeader } from "../../components/ui/PageHeader";
-import { ServerDataTable } from "../../components/data/ServerDataTable";
+import { ServerDataTable } from "../../components/tables/ServerDataTable";
 
 export function AuditPage() {
   const { i18n } = useTranslation();

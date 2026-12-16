@@ -15,7 +15,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { APIError, api, type RuntimeResources } from "../../lib/api/client";
 import { PageHeader } from "../../components/ui/PageHeader";
-import { ServerDataTable } from "../../components/data/ServerDataTable";
+import { ServerDataTable } from "../../components/tables/ServerDataTable";
 import { FormDrawer } from "../../components/feedback/FormDrawer";
 import type { ColumnsType } from "antd/es/table";
 

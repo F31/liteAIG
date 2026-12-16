@@ -17,7 +17,7 @@ import {
   type SimulateResult,
 } from "../../lib/api/client";
 import { PageHeader } from "../../components/ui/PageHeader";
-import { ServerDataTable } from "../../components/data/ServerDataTable";
+import { ServerDataTable } from "../../components/tables/ServerDataTable";
 
 type LogicalModel = { id: string; alias?: string };
 type Route = {

@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { api, type RuntimeResources } from "../../lib/api/client";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { MetricCard } from "../../components/ui/MetricCard";
-import { ServerDataTable } from "../../components/data/ServerDataTable";
+import { ServerDataTable } from "../../components/tables/ServerDataTable";
 
 type Budget = RuntimeResources["budgets"][number];
 

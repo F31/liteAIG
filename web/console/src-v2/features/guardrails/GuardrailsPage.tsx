@@ -10,7 +10,7 @@ import {
 } from "../../lib/api/client";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { MetricCard } from "../../components/ui/MetricCard";
-import { ServerDataTable } from "../../components/data/ServerDataTable";
+import { ServerDataTable } from "../../components/tables/ServerDataTable";
 
 export function GuardrailsPage() {
   const { i18n } = useTranslation();
