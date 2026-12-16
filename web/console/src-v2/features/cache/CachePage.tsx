@@ -39,21 +39,21 @@ export function CachePage() {
         <MetricCard
           label={zh ? "Exact Cache" : "Exact cache"}
           value={cache?.enabled ? "enabled" : "disabled"}
-          note="Runtime snapshot"
+          note={i18n.t("notes.runtimeSnapshot")}
           tone={cache?.enabled ? "positive" : undefined}
         />
         <MetricCard
-          label="TTL"
+          label={i18n.t("fields.ttl")}
           value={cache?.ttlSeconds ? `${cache.ttlSeconds}s` : "—"}
-          note="Exact cache TTL"
+          note={i18n.t("notes.exactCacheTTL")}
         />
         <MetricCard
           label={zh ? "命名空间版本" : "Namespace version"}
           value={cache?.namespaceVersion ?? "—"}
-          note="Cache isolation"
+          note={i18n.t("notes.cacheIsolation")}
         />
         <MetricCard
-          label="Semantic"
+          label={i18n.t("fields.semantic")}
           value={semantic?.enabled ? "enabled" : "disabled"}
           note={semantic?.model || "—"}
           tone={semantic?.enabled ? "positive" : undefined}

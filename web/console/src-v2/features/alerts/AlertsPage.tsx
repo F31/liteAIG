@@ -331,7 +331,7 @@ export function AlertsPage() {
         >
           <Form.Item
             name="webhookUrl"
-            label="Webhook"
+            label={i18n.t("fields.webhook")}
             rules={[{ required: true }]}
             style={{ minWidth: 360 }}
           >
@@ -400,7 +400,11 @@ export function AlertsPage() {
             ]}
           />
         </Form.Item>
-        <Form.Item name="metric" label="Metric" rules={[{ required: true }]}>
+        <Form.Item
+          name="metric"
+          label={i18n.t("fields.metric")}
+          rules={[{ required: true }]}
+        >
           <Input />
         </Form.Item>
         <Form.Item

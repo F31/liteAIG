@@ -279,16 +279,19 @@ export function PricingPage() {
               }))}
             />
           </Form.Item>
-          <Form.Item name="inputTokens" label="Input">
+          <Form.Item name="inputTokens" label={i18n.t("fields.input")}>
             <InputNumber min={0} />
           </Form.Item>
-          <Form.Item name="outputTokens" label="Output">
+          <Form.Item name="outputTokens" label={i18n.t("fields.output")}>
             <InputNumber min={0} />
           </Form.Item>
-          <Form.Item name="cacheReadTokens" label="Cache read">
+          <Form.Item name="cacheReadTokens" label={i18n.t("fields.cacheRead")}>
             <InputNumber min={0} />
           </Form.Item>
-          <Form.Item name="cacheWriteTokens" label="Cache write">
+          <Form.Item
+            name="cacheWriteTokens"
+            label={i18n.t("fields.cacheWrite")}
+          >
             <InputNumber min={0} />
           </Form.Item>
           <Form.Item>
@@ -396,25 +399,25 @@ export function PricingPage() {
                   </Form.Item>
                   <Form.Item
                     name={[field.name, "inputPerMillion"]}
-                    label="Input/M"
+                    label={i18n.t("fields.inputPerMillion")}
                   >
                     <InputNumber min={0} />
                   </Form.Item>
                   <Form.Item
                     name={[field.name, "outputPerMillion"]}
-                    label="Output/M"
+                    label={i18n.t("fields.outputPerMillion")}
                   >
                     <InputNumber min={0} />
                   </Form.Item>
                   <Form.Item
                     name={[field.name, "cacheReadPerMillion"]}
-                    label="Cache read/M"
+                    label={i18n.t("fields.cacheReadPerMillion")}
                   >
                     <InputNumber min={0} />
                   </Form.Item>
                   <Form.Item
                     name={[field.name, "cacheWritePerMillion"]}
-                    label="Cache write/M"
+                    label={i18n.t("fields.cacheWritePerMillion")}
                   >
                     <InputNumber min={0} />
                   </Form.Item>

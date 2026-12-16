@@ -41,19 +41,19 @@ export function LimitsPage() {
         <MetricCard
           label={zh ? "预算数量" : "Budgets"}
           value={budgets.length}
-          note="Active runtime"
+          note={i18n.t("notes.activeRuntime")}
         />
         <MetricCard
           label={zh ? "Key 级" : "Key scoped"}
           value={budgets.filter((budget) => budget.keyId).length}
-          note="keyId"
+          note={i18n.t("notes.keyID")}
         />
         <MetricCard
           label={zh ? "项目级" : "Project scoped"}
           value={
             budgets.filter((budget) => budget.projectId && !budget.keyId).length
           }
-          note="projectId"
+          note={i18n.t("notes.projectID")}
         />
       </div>
       <div className="v2-panel" style={{ padding: 0 }}>

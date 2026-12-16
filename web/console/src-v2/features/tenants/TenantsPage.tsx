@@ -183,7 +183,7 @@ export function TenantsPage() {
         </Form.Item>
         <Form.Item
           name="publicRef"
-          label="Public ref"
+          label={i18n.t("fields.publicRef")}
           rules={[{ required: true }]}
         >
           <Input />

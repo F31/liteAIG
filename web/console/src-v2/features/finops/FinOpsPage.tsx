@@ -62,17 +62,17 @@ export function FinOpsPage() {
         <MetricCard
           label={zh ? "请求" : "Requests"}
           value={number(data?.requests)}
-          note="Total requests"
+          note={i18n.t("notes.totalRequests")}
         />
         <MetricCard
           label={zh ? "输入 / 输出 Token" : "Input / output tokens"}
           value={`${number(data?.inputTokens)} / ${number(data?.outputTokens)}`}
-          note="Ledger usage"
+          note={i18n.t("notes.ledgerUsage")}
         />
         <MetricCard
           label={zh ? "花费" : "Spend"}
           value={money(data?.spend)}
-          note="Provider reference cost"
+          note={i18n.t("notes.providerReferenceCost")}
         />
         <MetricCard
           label={zh ? "缓存命中" : "Cache hits"}
@@ -88,7 +88,7 @@ export function FinOpsPage() {
         <MetricCard
           label={zh ? "重试/回退成本" : "Retry / fallback cost"}
           value={money((data?.retryCost ?? 0) + (data?.fallbackCost ?? 0))}
-          note="Extra provider cost"
+          note={i18n.t("notes.extraProviderCost")}
         />
       </div>
       <div className="v2-panel" style={{ marginBottom: 16 }}>

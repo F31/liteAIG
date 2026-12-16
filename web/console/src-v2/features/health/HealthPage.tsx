@@ -56,7 +56,7 @@ export function HealthPage() {
                 ? "Not ready"
                 : "Not ready"
           }
-          note="Runtime snapshot"
+          note={i18n.t("notes.runtimeSnapshot")}
           tone={health.data?.ready ? "positive" : "negative"}
         />
         <MetricCard
@@ -67,7 +67,7 @@ export function HealthPage() {
         <MetricCard
           label={zh ? "配置漂移" : "Config drift"}
           value={health.data?.drift || "none"}
-          note="Active snapshot"
+          note={i18n.t("notes.activeSnapshot")}
           tone={
             health.data?.drift && health.data.drift !== "none"
               ? "negative"

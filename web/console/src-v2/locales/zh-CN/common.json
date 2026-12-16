@@ -481,5 +481,41 @@
     "OIDC_FLOW_INVALID": "单点登录请求已过期或已使用",
     "OIDC_EXCHANGE_FAILED": "身份提供商未能完成登录",
     "OIDC_TOKEN_INVALID": "身份提供商返回了无效身份"
+  },
+  "fields": {
+    "publicRef": "公开引用",
+    "delegator": "委托方",
+    "delegatee": "受托方",
+    "ipAllowlist": "IP 白名单",
+    "webhook": "Webhook",
+    "metric": "指标",
+    "email": "邮箱",
+    "judge": "裁判模型",
+    "groundedness": "事实一致性",
+    "input": "输入",
+    "output": "输出",
+    "cacheRead": "缓存读取",
+    "cacheWrite": "缓存写入",
+    "inputPerMillion": "输入/百万",
+    "outputPerMillion": "输出/百万",
+    "cacheReadPerMillion": "缓存读取/百万",
+    "cacheWritePerMillion": "缓存写入/百万",
+    "ttl": "TTL",
+    "semantic": "语义缓存"
+  },
+  "notes": {
+    "activeRuntime": "当前运行时",
+    "keyID": "密钥 ID",
+    "projectID": "项目 ID",
+    "totalRequests": "请求总量",
+    "ledgerUsage": "账本用量",
+    "providerReferenceCost": "供应商参考成本",
+    "extraProviderCost": "额外供应商成本",
+    "runtimeSnapshot": "运行快照",
+    "compiledPolicy": "已编译策略",
+    "exactCacheTTL": "精确缓存 TTL",
+    "cacheIsolation": "缓存隔离",
+    "providerCost": "供应商成本",
+    "activeSnapshot": "当前快照"
   }
 }

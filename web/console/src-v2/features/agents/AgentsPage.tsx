@@ -444,14 +444,14 @@ export function AgentsPage() {
       >
         <Form.Item
           name="delegatorId"
-          label="Delegator"
+          label={i18n.t("fields.delegator")}
           rules={[{ required: true }]}
         >
           <Input />
         </Form.Item>
         <Form.Item
           name="delegateeId"
-          label="Delegatee"
+          label={i18n.t("fields.delegatee")}
           rules={[{ required: true }]}
         >
           <Input />

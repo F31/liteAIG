@@ -481,5 +481,41 @@
     "OIDC_FLOW_INVALID": "The single sign-on request expired or was already used",
     "OIDC_EXCHANGE_FAILED": "The identity provider could not complete sign-in",
     "OIDC_TOKEN_INVALID": "The identity provider returned an invalid identity"
+  },
+  "fields": {
+    "publicRef": "Public ref",
+    "delegator": "Delegator",
+    "delegatee": "Delegatee",
+    "ipAllowlist": "IP allowlist",
+    "webhook": "Webhook",
+    "metric": "Metric",
+    "email": "Email",
+    "judge": "Judge",
+    "groundedness": "Groundedness",
+    "input": "Input",
+    "output": "Output",
+    "cacheRead": "Cache read",
+    "cacheWrite": "Cache write",
+    "inputPerMillion": "Input/M",
+    "outputPerMillion": "Output/M",
+    "cacheReadPerMillion": "Cache read/M",
+    "cacheWritePerMillion": "Cache write/M",
+    "ttl": "TTL",
+    "semantic": "Semantic"
+  },
+  "notes": {
+    "activeRuntime": "Active runtime",
+    "keyID": "Key ID",
+    "projectID": "Project ID",
+    "totalRequests": "Total requests",
+    "ledgerUsage": "Ledger usage",
+    "providerReferenceCost": "Provider reference cost",
+    "extraProviderCost": "Extra provider cost",
+    "runtimeSnapshot": "Runtime snapshot",
+    "compiledPolicy": "Compiled policy",
+    "exactCacheTTL": "Exact cache TTL",
+    "cacheIsolation": "Cache isolation",
+    "providerCost": "Provider cost",
+    "activeSnapshot": "Active snapshot"
   }
 }

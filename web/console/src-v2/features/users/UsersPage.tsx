@@ -270,7 +270,7 @@ export function UsersPage() {
             options={ROLES.map((role) => ({ value: role, label: role }))}
           />
         </Form.Item>
-        <Form.Item name="email" label="Email">
+        <Form.Item name="email" label={i18n.t("fields.email")}>
           <Input type="email" />
         </Form.Item>
       </FormDrawer>

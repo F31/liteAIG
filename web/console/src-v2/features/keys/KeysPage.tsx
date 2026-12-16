@@ -264,7 +264,7 @@ export function KeysPage() {
             }))}
           />
         </Form.Item>
-        <Form.Item name="ipAllowlist" label="IP allowlist">
+        <Form.Item name="ipAllowlist" label={i18n.t("fields.ipAllowlist")}>
           <Select mode="tags" />
         </Form.Item>
       </FormDrawer>

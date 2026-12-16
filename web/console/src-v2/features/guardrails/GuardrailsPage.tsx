@@ -52,21 +52,21 @@ export function GuardrailsPage() {
         <MetricCard
           label={zh ? "模式" : "Mode"}
           value={guardrail?.mode ?? "—"}
-          note="Runtime snapshot"
+          note={i18n.t("notes.runtimeSnapshot")}
         />
         <MetricCard
           label={zh ? "规则数" : "Rules"}
           value={guardrail?.ruleCount ?? 0}
-          note="Compiled policy"
+          note={i18n.t("notes.compiledPolicy")}
         />
         <MetricCard
-          label="Judge"
+          label={i18n.t("fields.judge")}
           value={guardrail?.judge?.enabled ? "enabled" : "disabled"}
           note={guardrail?.judge?.model || "—"}
           tone={guardrail?.judge?.enabled ? "positive" : undefined}
         />
         <MetricCard
-          label="Groundedness"
+          label={i18n.t("fields.groundedness")}
           value={guardrail?.groundedness?.enabled ? "enabled" : "disabled"}
           note={
             guardrail?.groundedness?.minOverlap !== undefined

@@ -394,7 +394,7 @@ export function ProfitabilityPage() {
         <MetricCard
           label={zh ? "直接成本" : "Direct cost"}
           value={money(view?.cost)}
-          note="Provider cost"
+          note={i18n.t("notes.providerCost")}
         />
         <MetricCard
           label={zh ? "毛利" : "Gross margin"}
