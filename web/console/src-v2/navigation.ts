@@ -79,13 +79,6 @@ export const v2Navigation: V2NavGroup[] = [
         zh: "健康与熔断",
         en: "Health & circuits",
       },
-      {
-        key: "graph",
-        path: "/graph",
-        zh: "Agent / 任务图",
-        en: "Agent / task graph",
-        enterprise: true,
-      },
     ],
   },
   {
@@ -117,12 +110,6 @@ export const v2Navigation: V2NavGroup[] = [
         zh: "部门与用户",
         en: "Departments & users",
       },
-      {
-        key: "roles",
-        path: "/roles",
-        zh: "角色与成员",
-        en: "Roles & memberships",
-      },
     ],
   },
   {
@@ -153,12 +140,6 @@ export const v2Navigation: V2NavGroup[] = [
     platform: true,
     items: [
       { key: "tenants", path: "/tenants", zh: "租户管理", en: "Tenants" },
-      {
-        key: "shared",
-        path: "/shared-providers",
-        zh: "共享供应商",
-        en: "Shared providers",
-      },
     ],
   },
 ];
