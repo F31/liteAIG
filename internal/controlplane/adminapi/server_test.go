@@ -158,6 +158,93 @@ func (b *fakeBackend) Projects(_ context.Context, s tenancy.TenantScope) ([]Proj
 func (b *fakeBackend) CreateProject(context.Context, tenancy.TenantScope, ProjectCreateInput) (ProjectSummary, error) {
 	return ProjectSummary{ID: "project"}, nil
 }
+func (b *fakeBackend) ProjectMembers(context.Context, tenancy.TenantScope, string) ([]ProjectMemberView, error) {
+	return []ProjectMemberView{}, nil
+}
+func (b *fakeBackend) UpsertProjectMember(context.Context, tenancy.TenantScope, string, ProjectMemberInput, string) (ProjectMemberView, error) {
+	return ProjectMemberView{ProjectID: "project", PrincipalID: "principal", Role: "project_viewer"}, nil
+}
+func (b *fakeBackend) RemoveProjectMember(context.Context, tenancy.TenantScope, string, string, string) error {
+	return nil
+}
+func (b *fakeBackend) ProjectModelGrants(context.Context, tenancy.TenantScope, string) ([]ProjectModelGrantView, error) {
+	return []ProjectModelGrantView{}, nil
+}
+func (b *fakeBackend) UpsertProjectModelGrant(context.Context, tenancy.TenantScope, string, ProjectModelGrantInput, string) (ProjectModelGrantView, error) {
+	return ProjectModelGrantView{ProjectID: "project", LogicalModel: "chat"}, nil
+}
+func (b *fakeBackend) RemoveProjectModelGrant(context.Context, tenancy.TenantScope, string, string, string) error {
+	return nil
+}
+func (b *fakeBackend) ProjectPriceOverrides(context.Context, tenancy.TenantScope, string) ([]ProjectPriceOverrideView, error) {
+	return []ProjectPriceOverrideView{}, nil
+}
+func (b *fakeBackend) UpsertProjectPriceOverride(context.Context, tenancy.TenantScope, string, ProjectPriceOverrideInput, string) (ProjectPriceOverrideView, error) {
+	return ProjectPriceOverrideView{ProjectID: "project", LogicalModel: "chat", Currency: "USD"}, nil
+}
+func (b *fakeBackend) RemoveProjectPriceOverride(context.Context, tenancy.TenantScope, string, string, string) error {
+	return nil
+}
+func (b *fakeBackend) PricingReference(context.Context, tenancy.TenantScope) (PricingReferenceView, error) {
+	return PricingReferenceView{Version: "reference"}, nil
+}
+func (b *fakeBackend) PricingVersions(context.Context, tenancy.TenantScope, string) ([]PricingVersionView, error) {
+	return []PricingVersionView{}, nil
+}
+func (b *fakeBackend) CreatePricingVersion(context.Context, tenancy.TenantScope, PricingVersionInput, string) (PricingVersionView, error) {
+	return PricingVersionView{Version: 1, Status: "active", Currency: "USD"}, nil
+}
+func (b *fakeBackend) ActivatePricingVersion(context.Context, tenancy.TenantScope, string, string, string) error {
+	return nil
+}
+func (b *fakeBackend) PricingPreview(context.Context, tenancy.TenantScope, PricingPreviewInput) (PricingPreviewView, error) {
+	return PricingPreviewView{LogicalModel: "chat", PricingVersion: "reference"}, nil
+}
+func (b *fakeBackend) Profitability(context.Context, tenancy.TenantScope, string, string) (ProfitabilityView, error) {
+	return ProfitabilityView{Currency: "USD"}, nil
+}
+func (b *fakeBackend) SnapshotBilling(context.Context, tenancy.TenantScope, string, string) (int, error) {
+	return 1, nil
+}
+func (b *fakeBackend) ReopenBillingPeriod(context.Context, tenancy.TenantScope, string, string, string) error {
+	return nil
+}
+func (b *fakeBackend) BillingPeriods(context.Context, tenancy.TenantScope) ([]BillingPeriodView, error) {
+	return nil, nil
+}
+func (b *fakeBackend) BillingSnapshots(context.Context, tenancy.TenantScope, string) ([]BillingSnapshotView, error) {
+	return nil, nil
+}
+func (b *fakeBackend) BillingSnapshotDiff(context.Context, tenancy.TenantScope, string, string) (BillingSnapshotDiffView, error) {
+	return BillingSnapshotDiffView{}, nil
+}
+func (b *fakeBackend) RequestBillingSettlement(context.Context, tenancy.TenantScope, string, string, string) (BillingSettlementRequestView, error) {
+	return BillingSettlementRequestView{}, nil
+}
+func (b *fakeBackend) DecideBillingSettlement(context.Context, tenancy.TenantScope, string, string, string, string) (int, error) {
+	return 0, nil
+}
+func (b *fakeBackend) BillingSettlementRequests(context.Context, tenancy.TenantScope) ([]BillingSettlementRequestView, error) {
+	return nil, nil
+}
+func (b *fakeBackend) BillingSettlementEvents(context.Context, tenancy.TenantScope, string, int, int) ([]BillingSettlementEventView, error) {
+	return nil, nil
+}
+func (b *fakeBackend) CreateBillingExportJob(context.Context, tenancy.TenantScope, BillingExportJobInput, string) (BillingExportJobView, error) {
+	return BillingExportJobView{}, nil
+}
+func (b *fakeBackend) BillingExportJobs(context.Context, tenancy.TenantScope) ([]BillingExportJobView, error) {
+	return nil, nil
+}
+func (b *fakeBackend) BillingExportJob(context.Context, tenancy.TenantScope, string) (BillingExportJobView, error) {
+	return BillingExportJobView{}, nil
+}
+func (b *fakeBackend) BillingExportDownload(context.Context, tenancy.TenantScope, string) (BillingExportJobView, error) {
+	return BillingExportJobView{}, nil
+}
+func (b *fakeBackend) RevokeBillingExportJob(context.Context, tenancy.TenantScope, string, string) error {
+	return nil
+}
 func (b *fakeBackend) Dashboard(context.Context, tenancy.TenantScope) (DashboardView, error) {
 	return DashboardView{Requests: 1}, nil
 }
@@ -515,6 +602,67 @@ type tenantBackend struct {
 	updatedBy string
 	updatedID string
 	status    string
+}
+
+func (b *tenantBackend) PricingReference(context.Context, tenancy.TenantScope) (PricingReferenceView, error) {
+	return PricingReferenceView{Version: "reference"}, nil
+}
+func (b *tenantBackend) PricingVersions(context.Context, tenancy.TenantScope, string) ([]PricingVersionView, error) {
+	return []PricingVersionView{}, nil
+}
+func (b *tenantBackend) CreatePricingVersion(context.Context, tenancy.TenantScope, PricingVersionInput, string) (PricingVersionView, error) {
+	return PricingVersionView{Version: 1, Status: "active", Currency: "USD"}, nil
+}
+func (b *tenantBackend) ActivatePricingVersion(context.Context, tenancy.TenantScope, string, string, string) error {
+	return nil
+}
+func (b *tenantBackend) PricingPreview(context.Context, tenancy.TenantScope, PricingPreviewInput) (PricingPreviewView, error) {
+	return PricingPreviewView{LogicalModel: "chat", PricingVersion: "reference"}, nil
+}
+func (b *tenantBackend) Profitability(context.Context, tenancy.TenantScope, string, string) (ProfitabilityView, error) {
+	return ProfitabilityView{Currency: "USD"}, nil
+}
+func (b *tenantBackend) SnapshotBilling(context.Context, tenancy.TenantScope, string, string) (int, error) {
+	return 1, nil
+}
+func (b *tenantBackend) ReopenBillingPeriod(context.Context, tenancy.TenantScope, string, string, string) error {
+	return nil
+}
+func (b *tenantBackend) BillingPeriods(context.Context, tenancy.TenantScope) ([]BillingPeriodView, error) {
+	return nil, nil
+}
+func (b *tenantBackend) BillingSnapshots(context.Context, tenancy.TenantScope, string) ([]BillingSnapshotView, error) {
+	return nil, nil
+}
+func (b *tenantBackend) BillingSnapshotDiff(context.Context, tenancy.TenantScope, string, string) (BillingSnapshotDiffView, error) {
+	return BillingSnapshotDiffView{}, nil
+}
+func (b *tenantBackend) RequestBillingSettlement(context.Context, tenancy.TenantScope, string, string, string) (BillingSettlementRequestView, error) {
+	return BillingSettlementRequestView{}, nil
+}
+func (b *tenantBackend) DecideBillingSettlement(context.Context, tenancy.TenantScope, string, string, string, string) (int, error) {
+	return 0, nil
+}
+func (b *tenantBackend) BillingSettlementRequests(context.Context, tenancy.TenantScope) ([]BillingSettlementRequestView, error) {
+	return nil, nil
+}
+func (b *tenantBackend) BillingSettlementEvents(context.Context, tenancy.TenantScope, string, int, int) ([]BillingSettlementEventView, error) {
+	return nil, nil
+}
+func (b *tenantBackend) CreateBillingExportJob(context.Context, tenancy.TenantScope, BillingExportJobInput, string) (BillingExportJobView, error) {
+	return BillingExportJobView{}, nil
+}
+func (b *tenantBackend) BillingExportJobs(context.Context, tenancy.TenantScope) ([]BillingExportJobView, error) {
+	return nil, nil
+}
+func (b *tenantBackend) BillingExportJob(context.Context, tenancy.TenantScope, string) (BillingExportJobView, error) {
+	return BillingExportJobView{}, nil
+}
+func (b *tenantBackend) BillingExportDownload(context.Context, tenancy.TenantScope, string) (BillingExportJobView, error) {
+	return BillingExportJobView{}, nil
+}
+func (b *tenantBackend) RevokeBillingExportJob(context.Context, tenancy.TenantScope, string, string) error {
+	return nil
 }
 
 func (b *tenantBackend) Tenants(context.Context) ([]TenantSummary, error) {

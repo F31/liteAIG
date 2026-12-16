@@ -20,10 +20,14 @@ type Service struct {
 	guardrailLoader   GuardrailLoader
 	lkgPublisher      LKGPublisher
 	bundlePublisher   BundlePublisher
+	projectGrants     ProjectGrantLoader
 	system            SystemConfigRepository
 	events            contracts.EventSink
 	federationEnabled bool
 }
+
+// ProjectGrantLoader loads project-scoped logical model grants for a tenant.
+type ProjectGrantLoader func(context.Context, string) ([]ProjectGrant, error)
 
 // SystemConfigRepository exposes the persisted singleton SystemConfig. It is
 // optional: compositions without a system store compile tenants with empty
@@ -37,6 +41,18 @@ type SystemConfigRepository interface {
 // rollback, and reconcile then compile with System→Tenant defaults applied.
 func (s *Service) SetSystemRepository(repo SystemConfigRepository) {
 	s.system = repo
+}
+
+// SetProjectGrantLoader wires project-scoped model grants into every compile.
+func (s *Service) SetProjectGrantLoader(loader ProjectGrantLoader) {
+	s.projectGrants = loader
+}
+
+func (s *Service) projectGrantsFor(ctx context.Context, tenantID string) ([]ProjectGrant, error) {
+	if s.projectGrants == nil {
+		return nil, nil
+	}
+	return s.projectGrants(ctx, tenantID)
 }
 
 // SetEventSink wires the optional redacted domain-event sink used for
@@ -235,7 +251,11 @@ func (s *Service) Publish(ctx context.Context, scope tenancy.TenantScope, draftI
 	if err != nil {
 		return nil, diagnostics, err
 	}
-	if _, err := CompileWithSystemDefaultsAndAPIKeys(system, draft.Config, 0, now, keys); err != nil {
+	grants, err := s.projectGrantsFor(ctx, scope.TenantID)
+	if err != nil {
+		return nil, diagnostics, err
+	}
+	if _, err := CompileWithSystemDefaultsAndAPIKeysAndProjectGrants(system, draft.Config, 0, now, keys, grants); err != nil {
 		return nil, diagnostics, err
 	}
 	versionID, err := s.ids.New()
@@ -250,7 +270,7 @@ func (s *Service) Publish(ctx context.Context, scope tenancy.TenantScope, draftI
 	if err != nil {
 		return nil, diagnostics, err
 	}
-	snapshot, err := CompileWithSystemDefaultsAndAPIKeys(system, version.Config, version.Version, version.PublishedAt, keys)
+	snapshot, err := CompileWithSystemDefaultsAndAPIKeysAndProjectGrants(system, version.Config, version.Version, version.PublishedAt, keys, grants)
 	if err != nil {
 		return nil, diagnostics, err
 	}
@@ -275,7 +295,11 @@ func (s *Service) Rollback(ctx context.Context, scope tenancy.TenantScope, sourc
 	if err != nil {
 		return nil, err
 	}
-	if _, err := CompileWithSystemDefaultsAndAPIKeys(system, source.Config, 0, now, keys); err != nil {
+	grants, err := s.projectGrantsFor(ctx, scope.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := CompileWithSystemDefaultsAndAPIKeysAndProjectGrants(system, source.Config, 0, now, keys, grants); err != nil {
 		return nil, err
 	}
 	versionID, err := s.ids.New()
@@ -290,7 +314,7 @@ func (s *Service) Rollback(ctx context.Context, scope tenancy.TenantScope, sourc
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := CompileWithSystemDefaultsAndAPIKeys(system, version.Config, version.Version, version.PublishedAt, keys)
+	snapshot, err := CompileWithSystemDefaultsAndAPIKeysAndProjectGrants(system, version.Config, version.Version, version.PublishedAt, keys, grants)
 	if err != nil {
 		return nil, err
 	}
@@ -316,8 +340,12 @@ func (s *Service) Reconcile(ctx context.Context, scope tenancy.TenantScope, sour
 	if err != nil {
 		return nil, err
 	}
+	grants, err := s.projectGrantsFor(ctx, scope.TenantID)
+	if err != nil {
+		return nil, err
+	}
 	now := s.clock.Now()
-	snapshot, err := CompileWithSystemDefaultsAndAPIKeys(system, source.Config, source.Version, now, keys)
+	snapshot, err := CompileWithSystemDefaultsAndAPIKeysAndProjectGrants(system, source.Config, source.Version, now, keys, grants)
 	if err != nil {
 		return nil, err
 	}
@@ -330,6 +358,29 @@ func (s *Service) Reconcile(ctx context.Context, scope tenancy.TenantScope, sour
 		return nil, err
 	}
 	return source, nil
+}
+
+// ReconcileTenant re-compiles and re-activates the latest published version
+// of one tenant. It is used for immediate data-plane refreshes (for example
+// project model grant changes) without reconciling unrelated tenants.
+func (s *Service) ReconcileTenant(ctx context.Context, scope tenancy.TenantScope, actorID string) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	versions, err := s.repository.ListVersions(ctx, scope)
+	if err != nil {
+		return err
+	}
+	if len(versions) == 0 {
+		return nil
+	}
+	var overlay *runtime.GuardrailPolicy
+	if s.guardrailLoader != nil {
+		if policy, ok := s.guardrailLoader(ctx, scope.TenantID); ok {
+			overlay = &policy
+		}
+	}
+	return s.compileAndActivate(ctx, scope, versions[len(versions)-1], overlay)
 }
 
 // ReconcileAll re-compiles and re-activates the latest published version of
@@ -390,7 +441,11 @@ func (s *Service) compileAndActivate(ctx context.Context, scope tenancy.TenantSc
 	if err != nil {
 		return fmt.Errorf("list api keys: %w", err)
 	}
-	snapshot, err := CompileWithSystemDefaultsAndAPIKeys(system, document, version.Version, version.PublishedAt, keys)
+	grants, err := s.projectGrantsFor(ctx, scope.TenantID)
+	if err != nil {
+		return fmt.Errorf("load project model grants: %w", err)
+	}
+	snapshot, err := CompileWithSystemDefaultsAndAPIKeysAndProjectGrants(system, document, version.Version, version.PublishedAt, keys, grants)
 	if err != nil {
 		return fmt.Errorf("compile: %w", err)
 	}

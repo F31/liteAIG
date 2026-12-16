@@ -3,6 +3,8 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -386,5 +388,53 @@ func TestControlBackendNotificationSettingsReloadsRuntime(t *testing.T) {
 	}
 	if reloadedSettings.TenantID != "tenant" || reloadedSettings.Enabled {
 		t.Fatalf("reload delete = %+v", reloadedSettings)
+	}
+}
+
+func TestBuildBillingSnapshotDiffComparesCostsAndMargin(t *testing.T) {
+	baseCost, baseMargin := 1.0, 2.0
+	targetCost, targetMargin := 1.5, 1.5
+	base := []pricing.LedgerEntry{
+		{RequestID: "changed", LogicalModel: "chat", BilledAmount: 3, Currency: "USD", ProviderCost: &baseCost, GrossMargin: &baseMargin, PricingVersion: "v1"},
+		{RequestID: "removed", LogicalModel: "chat", BilledAmount: 2, Currency: "USD", PricingVersion: "v1"},
+	}
+	target := []pricing.LedgerEntry{
+		{RequestID: "changed", LogicalModel: "chat", BilledAmount: 3, Currency: "USD", ProviderCost: &targetCost, GrossMargin: &targetMargin, PricingVersion: "v1"},
+		{RequestID: "added", LogicalModel: "chat", BilledAmount: 4, Currency: "USD", PricingVersion: "v2"},
+	}
+	diff := buildBillingSnapshotDiff("base", "target", "USD", base, target)
+	if diff.Added != 1 || diff.Removed != 1 || diff.Changed != 1 || len(diff.Entries) != 3 {
+		t.Fatalf("diff counts=%+v", diff)
+	}
+	for _, entry := range diff.Entries {
+		if entry.RequestID == "changed" && (entry.TargetCost == nil || *entry.TargetCost != 1.5 || entry.TargetMargin == nil || *entry.TargetMargin != 1.5) {
+			t.Fatalf("changed entry=%+v", entry)
+		}
+	}
+}
+
+func TestBuildBillingSnapshotDiffDoesNotTruncate(t *testing.T) {
+	target := make([]pricing.LedgerEntry, 501)
+	for i := range target {
+		target[i] = pricing.LedgerEntry{RequestID: string(rune('a'+i%26)) + string(rune('a'+i/26)), LogicalModel: "chat", BilledAmount: 1, Currency: "USD"}
+	}
+	diff := buildBillingSnapshotDiff("base", "target", "USD", nil, target)
+	if diff.Added != 501 || len(diff.Entries) != 501 {
+		t.Fatalf("truncated diff: added=%d entries=%d", diff.Added, len(diff.Entries))
+	}
+}
+
+func TestBillingExportFileRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	path := billingExportFilePath(root, "tenant-1", "job-1")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("a,b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil || string(content) != "a,b\n" {
+		t.Fatalf("content=%q err=%v", content, err)
 	}
 }

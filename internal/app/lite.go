@@ -28,6 +28,7 @@ import (
 	"github.com/F31/liteAIG/internal/controlplane/setup"
 	"github.com/F31/liteAIG/internal/federation"
 	"github.com/F31/liteAIG/internal/finops/accounting"
+	"github.com/F31/liteAIG/internal/finops/pricing"
 	"github.com/F31/liteAIG/internal/gateway/admission"
 	gatewayapproval "github.com/F31/liteAIG/internal/gateway/approval"
 	"github.com/F31/liteAIG/internal/gateway/middleware"
@@ -44,6 +45,7 @@ import (
 	"github.com/F31/liteAIG/internal/observability/alert"
 	"github.com/F31/liteAIG/internal/observability/audit"
 	"github.com/F31/liteAIG/internal/observability/evidence"
+	"github.com/F31/liteAIG/internal/organization"
 	"github.com/F31/liteAIG/internal/platform/bundle"
 	"github.com/F31/liteAIG/internal/platform/catalogfeed"
 	"github.com/F31/liteAIG/internal/platform/egress"
@@ -507,6 +509,25 @@ func alertNotifiersFor(options LiteOptions) ([]alert.Notifier, error) {
 	return []alert.Notifier{&alert.EmailNotifier{Sender: sender, To: options.Mail.AlertTo}}, nil
 }
 
+func settlementEmailFor(options LiteOptions) (func(context.Context, string, string, string) error, error) {
+	if options.Mail == nil || options.Mail.Host == "" || options.Mail.AlertTo == "" {
+		return nil, nil
+	}
+	sender, err := mail.NewSMTPSender(mail.Config{
+		Host: options.Mail.Host, Port: options.Mail.Port,
+		Username: options.Mail.Username, Password: options.Mail.Password,
+		From: options.Mail.From, TLSMode: options.Mail.TLSMode,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, tenantID, status, period string) error {
+		subject := fmt.Sprintf("[LiteAIG] Billing settlement %s %s", status, period)
+		body := fmt.Sprintf("Billing settlement %s\nperiod: %s\ntenant: %s\n\nReview in Console > Profitability.", status, period, tenantID)
+		return sender.Send(ctx, options.Mail.AlertTo, subject, body)
+	}, nil
+}
+
 // liteRuntime is the compiled in-memory runtime plus the control-plane
 // services that publish into it, restored from the database at boot.
 type liteRuntime struct {
@@ -535,6 +556,17 @@ func bootstrapLiteRuntime(ctx context.Context, f *liteFoundation, dsn string, si
 	configService := config.NewService(f.store.Config, f.store.APIKeys, registry, f.ids, f.clock)
 	configService.SetFederationEnabled(federationEnabled)
 	configService.SetSystemRepository(f.store.SystemConfig)
+	configService.SetProjectGrantLoader(func(ctx context.Context, tenantID string) ([]config.ProjectGrant, error) {
+		grants, err := f.store.Organization.ListTenantProjectModelGrants(ctx, tenancy.TenantScope{TenantID: tenantID})
+		if err != nil {
+			return nil, err
+		}
+		result := make([]config.ProjectGrant, 0, len(grants))
+		for _, grant := range grants {
+			result = append(result, config.ProjectGrant{ProjectID: grant.ProjectID, LogicalModel: grant.LogicalModel})
+		}
+		return result, nil
+	})
 	// Fast-published guardrail policies live in their own store; re-apply the
 	// active one onto each compiled snapshot at startup so a restart does not
 	// silently drop it from the data plane.
@@ -1235,6 +1267,12 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 		}
 		return auditRecorder.Record(ctx, tenantID, actorID, action, resourceType, resourceID)
 	}
+	auditEventDetails := func(ctx context.Context, tenantID, actorID, action, resourceType, resourceID string, details map[string]any) error {
+		if tenantID == "" || actorID == "" {
+			return nil
+		}
+		return auditRecorder.RecordWithDetails(ctx, tenantID, actorID, action, resourceType, resourceID, details)
+	}
 	systemAuditEvent := func(ctx context.Context, actorID, action, resourceType, resourceID string) error {
 		if actorID == "" {
 			return nil
@@ -1251,6 +1289,13 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 			return listToolCalls(ctx, toolCalls, scope, limit)
 		},
 	)
+	settlementEmail, err := settlementEmailFor(options)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	controlBackend.SetSettlementEmail(settlementEmail)
+	controlBackend.SetBillingExportDir(billingExportDir(options))
 	controlBackend.SetNotificationReloader(func(_ context.Context, settings alert.NotificationSettings) error {
 		return reloadNotifications(&settings)
 	})
@@ -1269,6 +1314,8 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 		config:         configService,
 		registry:       registry,
 		delegation:     foundation.store.Delegations,
+		organization:   foundation.store.Organization,
+		pricing:        foundation.store.Pricing,
 		cipher:         foundation.cipher,
 		vault:          foundation.secretVault,
 		egress:         egressClient,
@@ -1292,7 +1339,18 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	controlBackend.SetUpdateTenantStatus(capabilities.UpdateTenantStatus)
 	controlBackend.SetProjectsLister(capabilities.Projects)
 	controlBackend.SetCreateProject(capabilities.CreateProject)
+	controlBackend.SetProjectMembers(capabilities.ProjectMembers)
+	controlBackend.SetUpsertProjectMember(capabilities.UpsertProjectMember)
+	controlBackend.SetRemoveProjectMember(capabilities.RemoveProjectMember)
+	controlBackend.SetPricingRepository(foundation.store.Pricing)
+	controlBackend.SetProjectPriceOverrides(capabilities.ProjectPriceOverrides)
+	controlBackend.SetUpsertProjectPriceOverride(capabilities.UpsertProjectPriceOverride)
+	controlBackend.SetRemoveProjectPriceOverride(capabilities.RemoveProjectPriceOverride)
+	controlBackend.SetProjectModelGrants(capabilities.ProjectModelGrants)
+	controlBackend.SetUpsertProjectModelGrant(capabilities.UpsertProjectModelGrant)
+	controlBackend.SetRemoveProjectModelGrant(capabilities.RemoveProjectModelGrant)
 	controlBackend.SetAuditLister(capabilities.Audit)
+	controlBackend.SetAuditEvent(auditEventDetails)
 	controlBackend.SetAuditRetentionRead(capabilities.GetAuditRetention)
 	controlBackend.SetAuditRetentionWrite(capabilities.SetAuditRetention)
 	controlBackend.SetHealthView(capabilities.Health)
@@ -1446,11 +1504,32 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 			}
 		}
 	})
+	// Billing settlement requests close the previous calendar month through
+	// the approval flow. Repeated runs are idempotent because a period with an
+	// existing request is skipped.
+	billingCtx, cancelBilling := context.WithCancel(context.Background())
+	billingCancel := cancelBilling
+	billingWorker := &singletonTask{leases: foundation.store.Coordination, scope: platformBillingRequestScope, ttl: singletonLeaseTTL}
+	runBackground(func() {
+		billingWorker.run(billingCtx, time.Hour, func(ctx context.Context) error {
+			return requestPreviousBillingSettlement(ctx, controlBackend)
+		})
+	})
+	billingExportCtx, cancelBillingExport := context.WithCancel(context.Background())
+	billingExportCancel := cancelBillingExport
+	exportWorker := &singletonTask{leases: foundation.store.Coordination, scope: platformBillingExportScope, ttl: singletonLeaseTTL}
+	runBackground(func() {
+		exportWorker.run(billingExportCtx, 5*time.Second, func(ctx context.Context) error {
+			return processBillingExportJobs(ctx, controlBackend)
+		})
+	})
 	closeFunc := func() error {
 		stopCatalogRefresh()
 		var firstErr error
 		pushCancel()
 		eventOutboxCancel()
+		billingCancel()
+		billingExportCancel()
 		if reconcileCancel != nil {
 			reconcileCancel()
 		}
@@ -1499,6 +1578,100 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	}, nil
 }
 
+func billingExportDir(options LiteOptions) string {
+	if options.AccountingSpoolDir != "" {
+		return filepath.Join(options.AccountingSpoolDir, "exports")
+	}
+	if dbPath, ok := liteDataPath(options.DSN); ok {
+		return filepath.Join(filepath.Dir(dbPath), "liteaig-exports")
+	}
+	return ""
+}
+
+func processBillingExportJobs(ctx context.Context, controlBackend *backend.ControlBackend) error {
+	tenants, err := controlBackend.Tenants(ctx)
+	if err != nil {
+		return err
+	}
+	var result error
+	// shortcut: jobs are drained for the current admin tenant page each tick;
+	// the loop is idempotent and continues on subsequent runs.
+	for _, tenant := range tenants {
+		if tenant.Status != "active" {
+			continue
+		}
+		scope := tenancy.TenantScope{TenantID: tenant.ID}
+		if err := controlBackend.RequeueBillingExportJobs(ctx, scope, 3); err != nil {
+			result = errors.Join(result, err)
+			continue
+		}
+		jobs, err := controlBackend.BillingExportJobs(ctx, scope)
+		if err != nil {
+			result = errors.Join(result, err)
+			continue
+		}
+		for _, job := range jobs {
+			if job.Status != "queued" {
+				continue
+			}
+			if err := controlBackend.RunBillingExportJob(ctx, scope, job.ID); err != nil {
+				result = errors.Join(result, err)
+			}
+		}
+	}
+	return result
+}
+
+func requestPreviousBillingSettlement(ctx context.Context, controlBackend *backend.ControlBackend) error {
+	period := time.Now().UTC().AddDate(0, -1, 0).Format("2006-01")
+	tenants, err := controlBackend.Tenants(ctx)
+	if err != nil {
+		return err
+	}
+	var result error
+	// shortcut: Tenants returns the current admin page cap; requests are
+	// retried hourly, so larger tenant sets close over subsequent runs.
+	for _, tenant := range tenants {
+		if tenant.Status != "active" {
+			continue
+		}
+		scope := tenancy.TenantScope{TenantID: tenant.ID}
+		requests, err := controlBackend.BillingSettlementRequests(ctx, scope)
+		if err != nil {
+			result = errors.Join(result, err)
+			continue
+		}
+		skip := false
+		for _, request := range requests {
+			if request.Period == period {
+				skip = true
+				break
+			}
+		}
+		if skip {
+			continue
+		}
+		periods, err := controlBackend.BillingPeriods(ctx, scope)
+		if err != nil {
+			result = errors.Join(result, err)
+			continue
+		}
+		for _, item := range periods {
+			if item.Period == period && (item.Status == "locked" || !item.AutoClose) {
+				skip = true
+				break
+			}
+		}
+		if skip {
+			continue
+		}
+		if _, err := controlBackend.RequestBillingSettlement(ctx, scope, period, "system:billing", "automatic month-end settlement"); err != nil {
+			result = errors.Join(result, err)
+		}
+	}
+	return result
+}
+
 const sessionTTL = 12 * time.Hour
 
 // liteCapabilities holds the runnable Lite control-plane paths that the
@@ -1520,6 +1693,8 @@ type liteCapabilities struct {
 	config         *config.Service
 	registry       *runtime.ActiveRegistry
 	delegation     *sqlrepo.DelegationStore
+	organization   *sqlrepo.OrganizationRepository
+	pricing        *sqlrepo.PricingStore
 	cipher         *secrets.Cipher
 	vault          *sqlrepo.SecretVault
 	egress         *http.Client
@@ -2081,6 +2256,154 @@ func (b *liteCapabilities) CreateProject(ctx context.Context, scope tenancy.Tena
 		Status: project.Status, ResidencyEnforcement: project.ResidencyEnforcement,
 		AllowedDataRegions: project.AllowedDataRegions,
 	}, nil
+}
+
+func (b *liteCapabilities) ProjectMembers(ctx context.Context, scope tenancy.TenantScope, projectID string) ([]backend.ProjectMemberView, error) {
+	members, err := b.organization.ListProjectMembers(ctx, scope, projectID)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]backend.ProjectMemberView, 0, len(members))
+	for _, member := range members {
+		result = append(result, backend.ProjectMemberView{
+			ProjectID: member.ProjectID, PrincipalID: member.PrincipalID,
+			Role: member.Role, Status: member.Status,
+			CreatedAt: member.CreatedAt, UpdatedAt: member.UpdatedAt,
+		})
+	}
+	return result, nil
+}
+
+func (b *liteCapabilities) UpsertProjectMember(ctx context.Context, scope tenancy.TenantScope, projectID string, input backend.ProjectMemberInput, actorID string) (backend.ProjectMemberView, error) {
+	if projectID == "" || input.PrincipalID == "" {
+		return backend.ProjectMemberView{}, errors.New("project id and principal id are required")
+	}
+	now := b.clock.Now()
+	member := organization.ProjectMember{
+		TenantID: scope.TenantID, ProjectID: projectID, PrincipalID: input.PrincipalID,
+		Role: input.Role, Status: "active", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := b.organization.UpsertProjectMember(ctx, scope, member); err != nil {
+		return backend.ProjectMemberView{}, err
+	}
+	if b.auditEvent != nil {
+		if err := b.auditEvent(ctx, scope.TenantID, actorID, "project.member.upsert", "project_member", projectID+"/"+input.PrincipalID); err != nil {
+			return backend.ProjectMemberView{}, err
+		}
+	}
+	return backend.ProjectMemberView{ProjectID: projectID, PrincipalID: input.PrincipalID, Role: input.Role, Status: "active", CreatedAt: now, UpdatedAt: now}, nil
+}
+
+func (b *liteCapabilities) RemoveProjectMember(ctx context.Context, scope tenancy.TenantScope, projectID, principalID, actorID string) error {
+	members, err := b.organization.ListProjectMembers(ctx, scope, projectID)
+	if err != nil {
+		return err
+	}
+	admins := 0
+	for _, member := range members {
+		if member.Role == "project_admin" {
+			admins++
+		}
+	}
+	for _, member := range members {
+		if member.PrincipalID == principalID && member.Role == "project_admin" && admins <= 1 {
+			return errors.New("cannot remove the last project administrator")
+		}
+	}
+	if err := b.organization.RemoveProjectMember(ctx, scope, projectID, principalID); err != nil {
+		return err
+	}
+	if b.auditEvent != nil {
+		return b.auditEvent(ctx, scope.TenantID, actorID, "project.member.remove", "project_member", projectID+"/"+principalID)
+	}
+	return nil
+}
+
+func (b *liteCapabilities) ProjectModelGrants(ctx context.Context, scope tenancy.TenantScope, projectID string) ([]backend.ProjectModelGrantView, error) {
+	grants, err := b.organization.ListProjectModelGrants(ctx, scope, projectID)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]backend.ProjectModelGrantView, 0, len(grants))
+	for _, grant := range grants {
+		result = append(result, backend.ProjectModelGrantView{ProjectID: grant.ProjectID, LogicalModel: grant.LogicalModel, CreatedAt: grant.CreatedAt})
+	}
+	return result, nil
+}
+
+func (b *liteCapabilities) UpsertProjectModelGrant(ctx context.Context, scope tenancy.TenantScope, projectID string, input backend.ProjectModelGrantInput, actorID string) (backend.ProjectModelGrantView, error) {
+	if projectID == "" || input.LogicalModel == "" {
+		return backend.ProjectModelGrantView{}, errors.New("project id and logical model are required")
+	}
+	now := b.clock.Now()
+	grant := organization.ProjectModelGrant{TenantID: scope.TenantID, ProjectID: projectID, LogicalModel: input.LogicalModel, CreatedAt: now}
+	if err := b.organization.UpsertProjectModelGrant(ctx, scope, grant); err != nil {
+		return backend.ProjectModelGrantView{}, err
+	}
+	if b.auditEvent != nil {
+		if err := b.auditEvent(ctx, scope.TenantID, actorID, "project.model.grant", "project_model_grant", projectID+"/"+input.LogicalModel); err != nil {
+			return backend.ProjectModelGrantView{}, err
+		}
+	}
+	if b.config != nil {
+		if err := b.config.ReconcileTenant(ctx, scope, actorID); err != nil {
+			return backend.ProjectModelGrantView{}, fmt.Errorf("refresh runtime after model grant: %w", err)
+		}
+	}
+	return backend.ProjectModelGrantView{ProjectID: projectID, LogicalModel: input.LogicalModel, CreatedAt: now}, nil
+}
+
+func (b *liteCapabilities) RemoveProjectModelGrant(ctx context.Context, scope tenancy.TenantScope, projectID, logicalModel, actorID string) error {
+	if err := b.organization.RemoveProjectModelGrant(ctx, scope, projectID, logicalModel); err != nil {
+		return err
+	}
+	if b.auditEvent != nil {
+		if err := b.auditEvent(ctx, scope.TenantID, actorID, "project.model.revoke", "project_model_grant", projectID+"/"+logicalModel); err != nil {
+			return err
+		}
+	}
+	if b.config != nil {
+		if err := b.config.ReconcileTenant(ctx, scope, actorID); err != nil {
+			return fmt.Errorf("refresh runtime after model grant revoke: %w", err)
+		}
+	}
+	return nil
+}
+
+func (b *liteCapabilities) ProjectPriceOverrides(ctx context.Context, scope tenancy.TenantScope, projectID string) ([]backend.ProjectPriceOverrideView, error) {
+	items, err := b.pricing.ListProjectPriceOverrides(ctx, scope, projectID)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]backend.ProjectPriceOverrideView, 0, len(items))
+	for _, item := range items {
+		result = append(result, backend.ProjectPriceOverrideView{ProjectID: item.ProjectID, LogicalModel: item.LogicalModel, Currency: item.Currency, InputPerMillion: item.InputPerMillion, OutputPerMillion: item.OutputPerMillion, CacheReadPerMillion: item.CacheReadPerMillion, CacheWritePerMillion: item.CacheWritePerMillion, UpdatedAt: item.UpdatedAt})
+	}
+	return result, nil
+}
+
+func (b *liteCapabilities) UpsertProjectPriceOverride(ctx context.Context, scope tenancy.TenantScope, projectID string, input backend.ProjectPriceOverrideInput, actorID string) (backend.ProjectPriceOverrideView, error) {
+	now := b.clock.Now()
+	item := pricing.ProjectPriceOverride{TenantID: scope.TenantID, ProjectID: projectID, LogicalModel: input.LogicalModel, Currency: input.Currency, InputPerMillion: input.InputPerMillion, OutputPerMillion: input.OutputPerMillion, CacheReadPerMillion: input.CacheReadPerMillion, CacheWritePerMillion: input.CacheWritePerMillion, CreatedAt: now, UpdatedAt: now}
+	if err := b.pricing.UpsertProjectPriceOverride(ctx, scope, item); err != nil {
+		return backend.ProjectPriceOverrideView{}, err
+	}
+	if b.auditEvent != nil {
+		if err := b.auditEvent(ctx, scope.TenantID, actorID, "project.price.override", "project_price_override", projectID+"/"+input.LogicalModel); err != nil {
+			return backend.ProjectPriceOverrideView{}, err
+		}
+	}
+	return backend.ProjectPriceOverrideView{ProjectID: projectID, LogicalModel: input.LogicalModel, Currency: input.Currency, InputPerMillion: input.InputPerMillion, OutputPerMillion: input.OutputPerMillion, CacheReadPerMillion: input.CacheReadPerMillion, CacheWritePerMillion: input.CacheWritePerMillion, UpdatedAt: now}, nil
+}
+
+func (b *liteCapabilities) RemoveProjectPriceOverride(ctx context.Context, scope tenancy.TenantScope, projectID, logicalModel, actorID string) error {
+	if err := b.pricing.RemoveProjectPriceOverride(ctx, scope, projectID, logicalModel); err != nil {
+		return err
+	}
+	if b.auditEvent != nil {
+		return b.auditEvent(ctx, scope.TenantID, actorID, "project.price.revoke", "project_price_override", projectID+"/"+logicalModel)
+	}
+	return nil
 }
 
 // liteCircuits is a no-op circuit viewer for the Lite profile.

@@ -89,6 +89,7 @@ type TenantRuntimeSnapshot struct {
 	federatedAgents map[string]FederatedAgent
 	federatedRels   map[string]FederationRelationship
 	guardrail       GuardrailPolicy
+	projectGrants   map[string]map[string]bool
 	sourceData      TenantSnapshotData
 }
 
@@ -129,6 +130,12 @@ type RoutePolicy struct {
 	Version                 int64
 }
 type LogicalModel struct{ ID, Alias, RoutePolicyID string }
+
+// ProjectModelGrant authorizes one logical model inside a project.
+type ProjectModelGrant struct {
+	ProjectID    string
+	LogicalModel string
+}
 type APIKey struct {
 	ID, PublicID, ProjectID, ApplicationID, AgentID, ServiceAccountID, Status string
 	HMACDigest                                                                []byte
@@ -320,6 +327,7 @@ type TenantSnapshotData struct {
 	FederatedAgents             []FederatedAgent
 	FederationRelationships     []FederationRelationship
 	Guardrail                   GuardrailPolicy
+	ProjectModelGrants          []ProjectModelGrant
 }
 
 // The compiled maps are shared by every request that captured the snapshot,
@@ -449,6 +457,7 @@ func NewTenantSnapshot(data TenantSnapshotData) *TenantRuntimeSnapshot {
 		capabilityIndex: map[string][]string{},
 		federatedAgents: make(map[string]FederatedAgent, len(data.FederatedAgents)),
 		federatedRels:   make(map[string]FederationRelationship, len(data.FederationRelationships)),
+		projectGrants:   map[string]map[string]bool{},
 		sourceData:      data,
 	}
 	for _, item := range data.Projects {
@@ -505,7 +514,23 @@ func NewTenantSnapshot(data TenantSnapshotData) *TenantRuntimeSnapshot {
 	for _, item := range data.FederationRelationships {
 		snapshot.federatedRels[item.ID] = cloneFederationRelationship(item)
 	}
+	for _, item := range data.ProjectModelGrants {
+		if snapshot.projectGrants[item.ProjectID] == nil {
+			snapshot.projectGrants[item.ProjectID] = map[string]bool{}
+		}
+		snapshot.projectGrants[item.ProjectID][item.LogicalModel] = true
+	}
 	return snapshot
+}
+
+// ProjectAllowsModel reports whether a logical model is allowed in a project.
+// No project grant rows means unrestricted; any rows form an allowlist.
+func (s *TenantRuntimeSnapshot) ProjectAllowsModel(projectID, model string) bool {
+	grants, ok := s.projectGrants[projectID]
+	if !ok || len(grants) == 0 {
+		return true
+	}
+	return grants[model]
 }
 
 // FederatedAgent returns a compiled federated agent projection.

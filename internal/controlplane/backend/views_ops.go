@@ -17,7 +17,175 @@ type DashboardView struct {
 }
 
 // FinOpsView is the cost attribution and optimization payload.
+type PricingRateView struct {
+	Model                string  `json:"model"`
+	LogicalModel         string  `json:"logicalModel,omitempty"`
+	DeploymentID         string  `json:"deploymentId,omitempty"`
+	Currency             string  `json:"currency"`
+	InputPerMillion      float64 `json:"inputPerMillion"`
+	OutputPerMillion     float64 `json:"outputPerMillion"`
+	CacheReadPerMillion  float64 `json:"cacheReadPerMillion"`
+	CacheWritePerMillion float64 `json:"cacheWritePerMillion"`
+}
+
+type PricingReferenceView struct {
+	Version string            `json:"version"`
+	Rates   []PricingRateView `json:"rates"`
+}
+
+type PricingPreviewInput struct {
+	Kind             string `json:"kind"`
+	ProjectID        string `json:"projectId"`
+	DeploymentID     string `json:"deploymentId"`
+	LogicalModel     string `json:"logicalModel"`
+	InputTokens      int64  `json:"inputTokens"`
+	OutputTokens     int64  `json:"outputTokens"`
+	CacheReadTokens  int64  `json:"cacheReadTokens"`
+	CacheWriteTokens int64  `json:"cacheWriteTokens"`
+}
+
+type ProfitabilityRow struct {
+	ID               string  `json:"id"`
+	Name             string  `json:"name"`
+	LogicalModel     string  `json:"logicalModel,omitempty"`
+	Requests         int64   `json:"requests"`
+	PricedRequests   int64   `json:"pricedRequests"`
+	UnpricedRequests int64   `json:"unpricedRequests"`
+	Billed           float64 `json:"billed"`
+	Cost             float64 `json:"cost"`
+	GrossMargin      float64 `json:"grossMargin"`
+	MarginRate       float64 `json:"marginRate"`
+}
+
+type BillingPeriodView struct {
+	Period           string `json:"period"`
+	Status           string `json:"status"`
+	LockedAt         string `json:"lockedAt,omitempty"`
+	LockedBy         string `json:"lockedBy,omitempty"`
+	SnapshotCount    int    `json:"snapshotCount"`
+	LatestSnapshotID string `json:"latestSnapshotId,omitempty"`
+	AutoClose        bool   `json:"autoClose"`
+}
+
+type BillingSnapshotView struct {
+	ID          string  `json:"id"`
+	Period      string  `json:"period"`
+	CreatedAt   string  `json:"createdAt"`
+	CreatedBy   string  `json:"createdBy"`
+	EntryCount  int     `json:"entryCount"`
+	TotalBilled float64 `json:"totalBilled"`
+	Currency    string  `json:"currency"`
+}
+
+type BillingSettlementRequestView struct {
+	Period         string `json:"period"`
+	Status         string `json:"status"`
+	RequestedBy    string `json:"requestedBy"`
+	RequestedAt    string `json:"requestedAt"`
+	RequestReason  string `json:"requestReason"`
+	DecidedBy      string `json:"decidedBy,omitempty"`
+	DecidedAt      string `json:"decidedAt,omitempty"`
+	DecisionReason string `json:"decisionReason,omitempty"`
+}
+
+type BillingSettlementEventView struct {
+	ID         string `json:"id"`
+	Period     string `json:"period"`
+	Action     string `json:"action"`
+	ActorID    string `json:"actorId"`
+	Reason     string `json:"reason"`
+	OccurredAt string `json:"occurredAt"`
+}
+
+type BillingExportJobView struct {
+	ID               string `json:"id"`
+	Kind             string `json:"kind"`
+	Period           string `json:"period,omitempty"`
+	BaseSnapshotID   string `json:"baseSnapshotId,omitempty"`
+	TargetSnapshotID string `json:"targetSnapshotId,omitempty"`
+	Status           string `json:"status"`
+	Attempts         int    `json:"attempts"`
+	FileName         string `json:"fileName,omitempty"`
+	Error            string `json:"error,omitempty"`
+	CreatedBy        string `json:"createdBy"`
+	CreatedAt        string `json:"createdAt"`
+	CompletedAt      string `json:"completedAt,omitempty"`
+	Content          string `json:"-"`
+}
+
+type BillingDiffEntry struct {
+	RequestID      string   `json:"requestId"`
+	ProjectID      string   `json:"projectId,omitempty"`
+	LogicalModel   string   `json:"logicalModel"`
+	Change         string   `json:"change"`
+	BaseBilled     float64  `json:"baseBilled"`
+	TargetBilled   float64  `json:"targetBilled"`
+	BaseCost       *float64 `json:"baseCost,omitempty"`
+	TargetCost     *float64 `json:"targetCost,omitempty"`
+	BaseMargin     *float64 `json:"baseMargin,omitempty"`
+	TargetMargin   *float64 `json:"targetMargin,omitempty"`
+	BaseCurrency   string   `json:"baseCurrency,omitempty"`
+	TargetCurrency string   `json:"targetCurrency,omitempty"`
+}
+
+type BillingSnapshotDiffView struct {
+	BaseSnapshotID   string             `json:"baseSnapshotId"`
+	TargetSnapshotID string             `json:"targetSnapshotId"`
+	Currency         string             `json:"currency"`
+	Added            int                `json:"added"`
+	Removed          int                `json:"removed"`
+	Changed          int                `json:"changed"`
+	Entries          []BillingDiffEntry `json:"entries"`
+}
+
+type ProfitabilityView struct {
+	Source           string             `json:"source"`
+	SnapshotID       string             `json:"snapshotId,omitempty"`
+	Period           string             `json:"period,omitempty"`
+	Currency         string             `json:"currency"`
+	Requests         int64              `json:"requests"`
+	PricedRequests   int64              `json:"pricedRequests"`
+	UnpricedRequests int64              `json:"unpricedRequests"`
+	Billed           float64            `json:"billed"`
+	Cost             float64            `json:"cost"`
+	GrossMargin      float64            `json:"grossMargin"`
+	MarginRate       float64            `json:"marginRate"`
+	PricingVersion   string             `json:"pricingVersion"`
+	ByProject        []ProfitabilityRow `json:"byProject"`
+	ByModel          []ProfitabilityRow `json:"byModel"`
+}
+
+type PricingVersionView struct {
+	ID        string            `json:"id"`
+	Kind      string            `json:"kind"`
+	Version   int               `json:"version"`
+	Status    string            `json:"status"`
+	Currency  string            `json:"currency"`
+	Rates     []PricingRateView `json:"rates"`
+	CreatedAt time.Time         `json:"createdAt"`
+	CreatedBy string            `json:"createdBy"`
+}
+
+type PricingVersionInput struct {
+	Kind     string            `json:"kind"`
+	Currency string            `json:"currency"`
+	Rates    []PricingRateView `json:"rates"`
+}
+
+type PricingPreviewView struct {
+	LogicalModel     string  `json:"logicalModel"`
+	UpstreamModel    string  `json:"upstreamModel"`
+	Currency         string  `json:"currency"`
+	PricingVersion   string  `json:"pricingVersion"`
+	Cost             float64 `json:"cost"`
+	InputTokens      int64   `json:"inputTokens"`
+	OutputTokens     int64   `json:"outputTokens"`
+	CacheReadTokens  int64   `json:"cacheReadTokens"`
+	CacheWriteTokens int64   `json:"cacheWriteTokens"`
+}
+
 type FinOpsView struct {
+	Currency        string  `json:"currency"`
 	Requests        int64   `json:"requests"`
 	InputTokens     int64   `json:"inputTokens"`
 	OutputTokens    int64   `json:"outputTokens"`

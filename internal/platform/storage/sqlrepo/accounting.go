@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/F31/liteAIG/internal/finops/accounting"
 	"github.com/F31/liteAIG/internal/tenancy"
+	"time"
 )
 
 type AccountingRepository struct{ db DBTX }
@@ -205,4 +206,44 @@ func attributionTrustOrNone(trust string) string {
 		return "none"
 	}
 	return trust
+}
+
+// ListRequestsForPeriod returns the newest requests inside one UTC calendar
+// month for billing settlement.
+func (r *AccountingRepository) ListRequestsForPeriod(ctx context.Context, scope tenancy.TenantScope, period string, limit int) ([]accounting.RequestRecord, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		return nil, errors.New("request history limit must be positive")
+	}
+	start, err := time.Parse("2006-01", period)
+	if err != nil {
+		return nil, fmt.Errorf("billing period: %w", err)
+	}
+	end := start.AddDate(0, 1, 0)
+	rows, err := r.db.QueryContext(ctx, `SELECT request_id,tenant_id,project_id,key_id,logical_model,deployment_id,outcome,input_tokens,output_tokens,retry_count,fallback_count,guardrail_status,provider_cost,provider_currency,source,latency_ms,tenant_snapshot_version,security_epoch FROM request_records WHERE tenant_id=$1 AND received_at >= $2 AND received_at < $3 ORDER BY received_at DESC LIMIT $4`, scope.TenantID, start, end, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []accounting.RequestRecord
+	for rows.Next() {
+		var value accounting.RequestRecord
+		var keyID, deployment sql.NullString
+		var guardrail, currency sql.NullString
+		var cost sql.NullFloat64
+		if err := rows.Scan(&value.RequestID, &value.TenantID, &value.ProjectID, &keyID, &value.LogicalModel, &deployment, &value.Outcome, &value.InputTokens, &value.OutputTokens, &value.RetryCount, &value.FallbackCount, &guardrail, &cost, &currency, &value.Source, &value.LatencyMS, &value.SnapshotVersion, &value.SecurityEpoch); err != nil {
+			return nil, err
+		}
+		value.KeyID = keyID.String
+		value.DeploymentID = deployment.String
+		value.GuardrailStatus = guardrail.String
+		value.ProviderCurrency = currency.String
+		if cost.Valid {
+			value.ProviderCost = &cost.Float64
+		}
+		result = append(result, value)
+	}
+	return result, rows.Err()
 }

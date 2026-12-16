@@ -42,6 +42,27 @@ type UserOrgAssignment struct {
 	CreatedAt time.Time
 }
 
+// ProjectMember is a Console principal's role inside one project. It is
+// intentionally separate from organization UserOrgAssignment (cost attribution).
+type ProjectMember struct {
+	TenantID    string
+	ProjectID   string
+	PrincipalID string
+	Role        string
+	Status      string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// ProjectModelGrant authorizes one logical model inside a project. Effective
+// key access is the intersection of project grants and the key allowlist.
+type ProjectModelGrant struct {
+	TenantID     string
+	ProjectID    string
+	LogicalModel string
+	CreatedAt    time.Time
+}
+
 // PrincipalAttribution is the snapshot written into usage/request facts.
 type PrincipalAttribution struct {
 	UserID           string
@@ -59,4 +80,11 @@ type Repository interface {
 	ListAssignments(context.Context, tenancy.TenantScope, string) ([]UserOrgAssignment, error)
 	CreateOrgUnit(context.Context, tenancy.TenantScope, OrgUnit) error
 	AssignUser(context.Context, tenancy.TenantScope, UserOrgAssignment) error
+	ListProjectMembers(context.Context, tenancy.TenantScope, string) ([]ProjectMember, error)
+	UpsertProjectMember(context.Context, tenancy.TenantScope, ProjectMember) error
+	RemoveProjectMember(context.Context, tenancy.TenantScope, string, string) error
+	ListProjectModelGrants(context.Context, tenancy.TenantScope, string) ([]ProjectModelGrant, error)
+	ListTenantProjectModelGrants(context.Context, tenancy.TenantScope) ([]ProjectModelGrant, error)
+	UpsertProjectModelGrant(context.Context, tenancy.TenantScope, ProjectModelGrant) error
+	RemoveProjectModelGrant(context.Context, tenancy.TenantScope, string, string) error
 }

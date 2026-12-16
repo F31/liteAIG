@@ -51,7 +51,7 @@ func (s *Service) Admit(ctx context.Context, input Input) (*kernel.RequestContex
 	if err != nil {
 		return nil, fail("UNAUTHORIZED", "invalid credentials")
 	}
-	if !modelAllowed(authenticated.Key.ModelAllowlist, input.Request.Model) {
+	if !modelAllowed(authenticated.Key.ModelAllowlist, input.Request.Model) || !authenticated.Snapshot.ProjectAllowsModel(authenticated.Principal.ProjectID, input.Request.Model) {
 		return nil, fail("MODEL_FORBIDDEN", "model is not allowed")
 	}
 	principalID := authenticated.Principal.APIKeyID

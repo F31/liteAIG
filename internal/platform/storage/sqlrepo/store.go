@@ -45,6 +45,7 @@ type Store struct {
 	A2APushOutbox    *A2APushOutboxStore
 	BatchMappings    *BatchMappingStore
 	SystemConfig     *SystemConfigRepository
+	Pricing          *PricingStore
 	EventOutbox      *DomainEventOutbox
 }
 
@@ -91,6 +92,7 @@ func OpenWithDB(db DBTX, raw *sql.DB, deps Deps) *Store {
 		A2APushOutbox:    NewA2APushOutboxStore(db),
 		BatchMappings:    NewBatchMappingStore(db),
 		SystemConfig:     NewSystemConfigRepository(db),
+		Pricing:          NewPricingStore(db),
 		EventOutbox:      NewDomainEventOutbox(db),
 	}
 }

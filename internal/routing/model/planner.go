@@ -89,7 +89,7 @@ func (p *Planner) Plan(input Input) (*RoutePlan, error) {
 		return nil, ErrNoEligibleDeployment
 	}
 	logical, ok := input.Snapshot.LogicalModel(input.LogicalModel)
-	if !ok || !allowedModel(input.Key.ModelAllowlist, input.LogicalModel) {
+	if !ok || !allowedModel(input.Key.ModelAllowlist, input.LogicalModel) || !input.Snapshot.ProjectAllowsModel(input.ProjectID, input.LogicalModel) {
 		return nil, ErrNoEligibleDeployment
 	}
 	policy, ok := input.Snapshot.RoutePolicy(logical.RoutePolicyID)

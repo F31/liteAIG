@@ -67,7 +67,7 @@ func NotificationEvent(event contracts.DomainEvent) (contracts.DomainEvent, bool
 		return contracts.DomainEvent{}, false
 	}
 	attributes := make(map[string]string)
-	for _, key := range []string{"rule_id", "severity", "status", "action", "content_hash"} {
+	for _, key := range []string{"rule_id", "severity", "status", "action", "period", "content_hash"} {
 		if value, ok := event.Attributes[key]; ok {
 			attributes[key] = value
 		}

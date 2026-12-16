@@ -2,6 +2,7 @@ package sqlrepo
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/F31/liteAIG/internal/observability/audit"
 )
@@ -25,7 +26,7 @@ func (r *AuditRepository) List(ctx context.Context, tenantID string, limit, offs
 	}
 	rows, err := r.db.QueryContext(ctx, `
 SELECT a.id, a.action, a.resource_type, COALESCE(a.resource_id,''), COALESCE(a.result,''),
-       COALESCE(lu.username, a.actor_id), a.occurred_at
+       COALESCE(lu.username, a.actor_id), a.occurred_at, a.details
 FROM audit_events a
 LEFT JOIN local_admins lu ON lu.id = a.actor_id
 WHERE a.tenant_id = $1
@@ -39,11 +40,17 @@ LIMIT $2 OFFSET $3`, tenantID, limit, offset)
 	for rows.Next() {
 		var record audit.Record
 		var occurredAt databaseTime
-		if err := rows.Scan(&record.ID, &record.Action, &record.ResourceType, &record.ResourceID, &record.Result, &record.Actor, &occurredAt); err != nil {
+		var details string
+		if err := rows.Scan(&record.ID, &record.Action, &record.ResourceType, &record.ResourceID, &record.Result, &record.Actor, &occurredAt, &details); err != nil {
 			return nil, err
 		}
 		if !occurredAt.Time.IsZero() {
 			record.OccurredAt = occurredAt.Time.UTC()
+		}
+		if details != "" && details != "{}" {
+			if err := json.Unmarshal([]byte(details), &record.Details); err != nil {
+				return nil, err
+			}
 		}
 		result = append(result, record)
 	}

@@ -42,6 +42,13 @@ type ProjectCreateInput = backend.ProjectCreateInput
 
 type ProjectSummary = backend.ProjectSummary
 
+type ProjectMemberView = backend.ProjectMemberView
+type ProjectMemberInput = backend.ProjectMemberInput
+type ProjectModelGrantView = backend.ProjectModelGrantView
+type ProjectModelGrantInput = backend.ProjectModelGrantInput
+type ProjectPriceOverrideView = backend.ProjectPriceOverrideView
+type ProjectPriceOverrideInput = backend.ProjectPriceOverrideInput
+
 type TenantCreateInput = backend.TenantCreateInput
 
 type TenantStatusInput = backend.TenantStatusInput
@@ -219,4 +226,67 @@ func (s *Server) deleteCredential(c *webkit.Context) error {
 		return err
 	}
 	return c.JSON(http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) projectMembers(c *webkit.Context) error {
+	value, err := s.projectSvc.ProjectMembers(c.Request().Context(), scopeOf(c), c.Param("id"))
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) upsertProjectMember(c *webkit.Context) error {
+	var input ProjectMemberInput
+	if err := c.Bind(&input, 1<<20); err != nil || input.PrincipalID == "" || input.Role == "" {
+		return invalidRequest()
+	}
+	value, err := s.projectSvc.UpsertProjectMember(c.Request().Context(), scopeOf(c), c.Param("id"), input, sessionFrom(c).AdminID)
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) removeProjectMember(c *webkit.Context) error {
+	if err := s.projectSvc.RemoveProjectMember(c.Request().Context(), scopeOf(c), c.Param("id"), c.Param("principalId"), sessionFrom(c).AdminID); err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) projectModelGrants(c *webkit.Context) error {
+	value, err := s.projectSvc.ProjectModelGrants(c.Request().Context(), scopeOf(c), c.Param("id"))
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) upsertProjectModelGrant(c *webkit.Context) error {
+	var input ProjectModelGrantInput
+	if err := c.Bind(&input, 1<<20); err != nil || input.LogicalModel == "" {
+		return invalidRequest()
+	}
+	value, err := s.projectSvc.UpsertProjectModelGrant(c.Request().Context(), scopeOf(c), c.Param("id"), input, sessionFrom(c).AdminID)
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) removeProjectModelGrant(c *webkit.Context) error {
+	if err := s.projectSvc.RemoveProjectModelGrant(c.Request().Context(), scopeOf(c), c.Param("id"), c.Param("model"), sessionFrom(c).AdminID); err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) projectPriceOverrides(c *webkit.Context) error {
+	value, err := s.projectSvc.ProjectPriceOverrides(c.Request().Context(), scopeOf(c), c.Param("id"))
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) upsertProjectPriceOverride(c *webkit.Context) error {
+	var input ProjectPriceOverrideInput
+	if err := c.Bind(&input, 1<<20); err != nil || input.LogicalModel == "" || input.Currency == "" {
+		return invalidRequest()
+	}
+	value, err := s.projectSvc.UpsertProjectPriceOverride(c.Request().Context(), scopeOf(c), c.Param("id"), input, sessionFrom(c).AdminID)
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) removeProjectPriceOverride(c *webkit.Context) error {
+	if err := s.projectSvc.RemoveProjectPriceOverride(c.Request().Context(), scopeOf(c), c.Param("id"), c.Param("model"), sessionFrom(c).AdminID); err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
 }

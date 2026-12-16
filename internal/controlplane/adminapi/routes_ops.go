@@ -2,12 +2,14 @@ package adminapi
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/F31/liteAIG/internal/controlplane/backend"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/F31/liteAIG/internal/controlplane/rbac"
@@ -21,6 +23,26 @@ import (
 type DashboardView = backend.DashboardView
 
 type FinOpsView = backend.FinOpsView
+type PricingReferenceView = backend.PricingReferenceView
+type PricingPreviewInput = backend.PricingPreviewInput
+type PricingPreviewView = backend.PricingPreviewView
+type PricingVersionView = backend.PricingVersionView
+type PricingVersionInput = backend.PricingVersionInput
+type ProfitabilityView = backend.ProfitabilityView
+
+type BillingPeriodView = backend.BillingPeriodView
+
+type BillingSnapshotView = backend.BillingSnapshotView
+
+type BillingSnapshotDiffView = backend.BillingSnapshotDiffView
+
+type BillingSettlementRequestView = backend.BillingSettlementRequestView
+
+type BillingSettlementEventView = backend.BillingSettlementEventView
+
+type BillingExportJobInput = backend.BillingExportJobInput
+
+type BillingExportJobView = backend.BillingExportJobView
 
 type FinOpsProjectRow = backend.FinOpsProjectRow
 
@@ -53,6 +75,223 @@ func (s *Server) dashboard(c *webkit.Context) error {
 
 func (s *Server) finops(c *webkit.Context) error {
 	value, err := s.dashboardSvc.FinOps(c.Request().Context(), scopeOf(c))
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) pricingReference(c *webkit.Context) error {
+	value, err := s.dashboardSvc.PricingReference(c.Request().Context(), scopeOf(c))
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) pricingVersions(c *webkit.Context) error {
+	kind := c.Request().URL.Query().Get("kind")
+	if kind == "" {
+		kind = "reference"
+	}
+	value, err := s.dashboardSvc.PricingVersions(c.Request().Context(), scopeOf(c), kind)
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) activatePricingVersion(c *webkit.Context) error {
+	var input struct {
+		Kind string `json:"kind"`
+	}
+	if err := c.Bind(&input, 1<<20); err != nil || input.Kind == "" {
+		return invalidRequest()
+	}
+	if err := s.dashboardSvc.ActivatePricingVersion(c.Request().Context(), scopeOf(c), input.Kind, c.Param("id"), sessionFrom(c).AdminID); err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) createPricingVersion(c *webkit.Context) error {
+	var input PricingVersionInput
+	if err := c.Bind(&input, 1<<20); err != nil || input.Kind == "" || input.Currency == "" || len(input.Rates) == 0 {
+		return invalidRequest()
+	}
+	value, err := s.dashboardSvc.CreatePricingVersion(c.Request().Context(), scopeOf(c), input, sessionFrom(c).AdminID)
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) pricingPreview(c *webkit.Context) error {
+	var input PricingPreviewInput
+	if err := c.Bind(&input, 1<<20); err != nil || input.LogicalModel == "" {
+		return invalidRequest()
+	}
+	value, err := s.dashboardSvc.PricingPreview(c.Request().Context(), scopeOf(c), input)
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) snapshotBilling(c *webkit.Context) error {
+	var input struct {
+		Period string `json:"period"`
+	}
+	if err := c.Bind(&input, 1<<20); err != nil || input.Period == "" {
+		return invalidRequest()
+	}
+	count, err := s.dashboardSvc.SnapshotBilling(c.Request().Context(), scopeOf(c), input.Period, sessionFrom(c).AdminID)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, map[string]int{"entries": count})
+}
+
+func (s *Server) requestBillingSettlement(c *webkit.Context) error {
+	var input struct {
+		Reason string `json:"reason"`
+	}
+	if err := c.Bind(&input, 1<<20); err != nil || strings.TrimSpace(input.Reason) == "" {
+		return invalidRequest()
+	}
+	value, err := s.dashboardSvc.RequestBillingSettlement(c.Request().Context(), scopeOf(c), c.Param("period"), sessionFrom(c).AdminID, strings.TrimSpace(input.Reason))
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) decideBillingSettlement(c *webkit.Context) error {
+	var input struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+	}
+	if err := c.Bind(&input, 1<<20); err != nil {
+		return invalidRequest()
+	}
+	if input.Decision != "approved" && input.Decision != "rejected" {
+		return invalidRequest()
+	}
+	if input.Decision == "rejected" && strings.TrimSpace(input.Reason) == "" {
+		return invalidRequest()
+	}
+	count, err := s.dashboardSvc.DecideBillingSettlement(c.Request().Context(), scopeOf(c), c.Param("period"), sessionFrom(c).AdminID, input.Decision, strings.TrimSpace(input.Reason))
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, map[string]int{"entries": count})
+}
+
+func (s *Server) billingSettlementRequests(c *webkit.Context) error {
+	value, err := s.dashboardSvc.BillingSettlementRequests(c.Request().Context(), scopeOf(c))
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) createBillingExportJob(c *webkit.Context) error {
+	var input BillingExportJobInput
+	if err := c.Bind(&input, 1<<20); err != nil {
+		return invalidRequest()
+	}
+	value, err := s.dashboardSvc.CreateBillingExportJob(c.Request().Context(), scopeOf(c), input, sessionFrom(c).AdminID)
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) billingExportJobs(c *webkit.Context) error {
+	value, err := s.dashboardSvc.BillingExportJobs(c.Request().Context(), scopeOf(c))
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) revokeBillingExportJob(c *webkit.Context) error {
+	if err := s.dashboardSvc.RevokeBillingExportJob(c.Request().Context(), scopeOf(c), c.Param("id"), sessionFrom(c).AdminID); err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) downloadBillingExportJob(c *webkit.Context) error {
+	value, err := s.dashboardSvc.BillingExportDownload(c.Request().Context(), scopeOf(c), c.Param("id"))
+	if err != nil {
+		return err
+	}
+	c.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	c.Header().Set("Content-Disposition", `attachment; filename="`+value.FileName+`"`)
+	_, err = c.Response().Write([]byte(value.Content))
+	return err
+}
+
+func (s *Server) billingSettlementEvents(c *webkit.Context) error {
+	query := c.Request().URL.Query()
+	limit, _ := strconv.Atoi(query.Get("limit"))
+	offset, _ := strconv.Atoi(query.Get("offset"))
+	value, err := s.dashboardSvc.BillingSettlementEvents(c.Request().Context(), scopeOf(c), query.Get("period"), limit, offset)
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) exportBillingSettlementEvents(c *webkit.Context) error {
+	value, err := s.dashboardSvc.BillingSettlementEvents(c.Request().Context(), scopeOf(c), c.Request().URL.Query().Get("period"), 5000, 0)
+	if err != nil {
+		return err
+	}
+	c.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	c.Header().Set("Content-Disposition", `attachment; filename="billing-settlement-events.csv"`)
+	writer := csv.NewWriter(c.Response())
+	if err := writer.Write([]string{"period", "action", "actor", "reason", "occurred_at"}); err != nil {
+		return err
+	}
+	for _, item := range value {
+		if err := writer.Write([]string{item.Period, item.Action, item.ActorID, item.Reason, item.OccurredAt}); err != nil {
+			return err
+		}
+	}
+	writer.Flush()
+	return writer.Error()
+}
+
+func (s *Server) billingPeriods(c *webkit.Context) error {
+	value, err := s.dashboardSvc.BillingPeriods(c.Request().Context(), scopeOf(c))
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) billingSnapshotDiff(c *webkit.Context) error {
+	value, err := s.dashboardSvc.BillingSnapshotDiff(c.Request().Context(), scopeOf(c), c.Request().URL.Query().Get("base"), c.Request().URL.Query().Get("target"))
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) exportBillingSnapshotDiff(c *webkit.Context) error {
+	diff, err := s.dashboardSvc.BillingSnapshotDiff(c.Request().Context(), scopeOf(c), c.Request().URL.Query().Get("base"), c.Request().URL.Query().Get("target"))
+	if err != nil {
+		return err
+	}
+	c.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	c.Header().Set("Content-Disposition", `attachment; filename="billing-snapshot-diff.csv"`)
+	writer := csv.NewWriter(c.Response())
+	if err := writer.Write([]string{"request_id", "project_id", "logical_model", "change", "base_billed", "target_billed", "base_cost", "target_cost", "base_margin", "target_margin", "base_currency", "target_currency"}); err != nil {
+		return err
+	}
+	number := func(value *float64) string {
+		if value == nil {
+			return ""
+		}
+		return strconv.FormatFloat(*value, 'f', -1, 64)
+	}
+	for _, item := range diff.Entries {
+		if err := writer.Write([]string{item.RequestID, item.ProjectID, item.LogicalModel, item.Change, strconv.FormatFloat(item.BaseBilled, 'f', -1, 64), strconv.FormatFloat(item.TargetBilled, 'f', -1, 64), number(item.BaseCost), number(item.TargetCost), number(item.BaseMargin), number(item.TargetMargin), item.BaseCurrency, item.TargetCurrency}); err != nil {
+			return err
+		}
+	}
+	writer.Flush()
+	return writer.Error()
+}
+
+func (s *Server) billingSnapshots(c *webkit.Context) error {
+	value, err := s.dashboardSvc.BillingSnapshots(c.Request().Context(), scopeOf(c), c.Request().URL.Query().Get("period"))
+	return jsonResult(c, value, err)
+}
+
+func (s *Server) reopenBillingPeriod(c *webkit.Context) error {
+	var input struct {
+		Reason string `json:"reason"`
+	}
+	if err := c.Bind(&input, 1<<20); err != nil || strings.TrimSpace(input.Reason) == "" {
+		return invalidRequest()
+	}
+	if err := s.dashboardSvc.ReopenBillingPeriod(c.Request().Context(), scopeOf(c), c.Param("period"), sessionFrom(c).AdminID, strings.TrimSpace(input.Reason)); err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) profitability(c *webkit.Context) error {
+	source := c.Request().URL.Query().Get("source")
+	snapshotID := c.Request().URL.Query().Get("snapshotId")
+	value, err := s.dashboardSvc.Profitability(c.Request().Context(), scopeOf(c), source, snapshotID)
 	return jsonResult(c, value, err)
 }
 

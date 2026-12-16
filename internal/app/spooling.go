@@ -78,6 +78,15 @@ func (r *spoolAccounting) ListRequests(ctx context.Context, scope tenancy.Tenant
 	return r.direct.ListRequests(ctx, scope, limit)
 }
 
+func (r *spoolAccounting) ListRequestsForPeriod(ctx context.Context, scope tenancy.TenantScope, period string, limit int) ([]accounting.RequestRecord, error) {
+	if lister, ok := r.direct.(interface {
+		ListRequestsForPeriod(context.Context, tenancy.TenantScope, string, int) ([]accounting.RequestRecord, error)
+	}); ok {
+		return lister.ListRequestsForPeriod(ctx, scope, period, limit)
+	}
+	return r.direct.ListRequests(ctx, scope, limit)
+}
+
 func (r *spoolAccounting) GetUsage(ctx context.Context, scope tenancy.TenantScope, requestID string) (*accounting.UsageRecord, error) {
 	return r.direct.GetUsage(ctx, scope, requestID)
 }

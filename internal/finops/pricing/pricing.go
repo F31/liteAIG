@@ -15,6 +15,8 @@ var ErrNoRate = errors.New("no price rate for model/currency")
 // Rate prices one model in one currency per million tokens.
 type Rate struct {
 	Model            string
+	LogicalModel     string
+	DeploymentID     string
 	Currency         string
 	InputPerMillion  float64
 	OutputPerMillion float64

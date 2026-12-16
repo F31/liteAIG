@@ -18,9 +18,13 @@ func ListModels(snapshot *runtime.TenantRuntimeSnapshot, key runtime.APIKey) Mod
 	for _, name := range key.ModelAllowlist {
 		allowed[name] = true
 	}
+	restricted := len(allowed) > 0
 	response := ModelsResponse{Object: "list"}
 	for _, item := range snapshot.LogicalModels() {
-		if len(allowed) > 0 && !allowed[item.Alias] {
+		if restricted && !allowed[item.Alias] {
+			continue
+		}
+		if !snapshot.ProjectAllowsModel(key.ProjectID, item.Alias) {
 			continue
 		}
 		response.Data = append(response.Data, Model{ID: item.Alias, Object: "model", Created: snapshot.PublishedAt.Unix(), OwnedBy: "liteaig"})

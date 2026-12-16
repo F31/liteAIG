@@ -32,7 +32,18 @@ func CompileWithAPIKeys(document TenantConfig, version int64, publishedAt time.T
 	return CompileWithSystemDefaultsAndAPIKeys(SystemConfig{}, document, version, publishedAt, keys)
 }
 
+// ProjectGrant is one project-scoped logical model authorization supplied by
+// the organization store at compile time.
+type ProjectGrant struct {
+	ProjectID    string
+	LogicalModel string
+}
+
 func CompileWithSystemDefaultsAndAPIKeys(system SystemConfig, document TenantConfig, version int64, publishedAt time.Time, keys []apikey.Record) (*runtime.TenantRuntimeSnapshot, error) {
+	return CompileWithSystemDefaultsAndAPIKeysAndProjectGrants(system, document, version, publishedAt, keys, nil)
+}
+
+func CompileWithSystemDefaultsAndAPIKeysAndProjectGrants(system SystemConfig, document TenantConfig, version int64, publishedAt time.Time, keys []apikey.Record, grants []ProjectGrant) (*runtime.TenantRuntimeSnapshot, error) {
 	document = ApplySystemDefaults(system, document)
 	diagnostics := Validate(document)
 	if HasErrors(diagnostics) {
@@ -41,6 +52,9 @@ func CompileWithSystemDefaultsAndAPIKeys(system SystemConfig, document TenantCon
 	data := runtime.TenantSnapshotData{
 		TenantID: document.Tenant.ID, TenantRef: document.Tenant.PublicRef, Status: document.Tenant.Status, Version: version,
 		SecurityEpoch: document.Tenant.SecurityEpoch, PublishedAt: publishedAt,
+	}
+	for _, grant := range grants {
+		data.ProjectModelGrants = append(data.ProjectModelGrants, runtime.ProjectModelGrant{ProjectID: grant.ProjectID, LogicalModel: grant.LogicalModel})
 	}
 	projects := make(map[string]Project, len(document.Projects))
 	for _, item := range document.Projects {

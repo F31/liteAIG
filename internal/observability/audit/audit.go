@@ -17,7 +17,8 @@ type Record struct {
 	// unauthenticated attempts.
 	Actor string `json:"actor"`
 	// OccurredAt is when the audited event happened.
-	OccurredAt time.Time `json:"occurredAt"`
+	OccurredAt time.Time      `json:"occurredAt"`
+	Details    map[string]any `json:"details,omitempty"`
 }
 
 // Repository reads the tenant-scoped audit trail, newest first. limit bounds

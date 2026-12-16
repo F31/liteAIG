@@ -183,3 +183,184 @@ func (r *OrganizationRepository) scanAssignment(row rowScanner) (*organization.U
 }
 
 var _ organization.Repository = (*OrganizationRepository)(nil)
+
+// ListProjectMembers returns the Console membership list for one project.
+func (r *OrganizationRepository) ListProjectMembers(ctx context.Context, scope tenancy.TenantScope, projectID string) ([]organization.ProjectMember, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if projectID == "" {
+		return nil, tenancy.ErrNotFound
+	}
+	rows, err := r.db.QueryContext(ctx, `
+SELECT tenant_id, project_id, principal_id, role, status, created_at, updated_at
+FROM project_memberships
+WHERE tenant_id = $1 AND project_id = $2 AND status = 'active'
+ORDER BY created_at, principal_id`, scope.TenantID, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list project members: %w", err)
+	}
+	defer rows.Close()
+	var result []organization.ProjectMember
+	for rows.Next() {
+		var member organization.ProjectMember
+		var created, updated databaseTime
+		if err := rows.Scan(&member.TenantID, &member.ProjectID, &member.PrincipalID, &member.Role, &member.Status, &created, &updated); err != nil {
+			return nil, fmt.Errorf("scan project member: %w", err)
+		}
+		member.CreatedAt, member.UpdatedAt = created.Time, updated.Time
+		result = append(result, member)
+	}
+	return result, rows.Err()
+}
+
+// UpsertProjectMember creates or updates one Console principal's project role.
+func (r *OrganizationRepository) UpsertProjectMember(ctx context.Context, scope tenancy.TenantScope, member organization.ProjectMember) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	if member.TenantID != scope.TenantID {
+		return tenancy.ErrScopeMismatch
+	}
+	if member.ProjectID == "" || member.PrincipalID == "" {
+		return tenancy.ErrNotFound
+	}
+	if member.Role != "project_admin" && member.Role != "project_operator" && member.Role != "project_viewer" {
+		return errors.New("invalid project role")
+	}
+	if member.Status == "" {
+		member.Status = "active"
+	}
+	if member.Status != "active" && member.Status != "disabled" {
+		return errors.New("invalid project member status")
+	}
+	_, err := r.db.ExecContext(ctx, `
+INSERT INTO project_memberships(tenant_id, project_id, principal_id, role, status, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (tenant_id, project_id, principal_id) DO UPDATE SET
+  role = excluded.role,
+  status = excluded.status,
+  updated_at = excluded.updated_at`,
+		member.TenantID, member.ProjectID, member.PrincipalID, member.Role, member.Status, member.CreatedAt, member.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("upsert project member: %w", err)
+	}
+	return nil
+}
+
+// RemoveProjectMember removes a principal from a project.
+func (r *OrganizationRepository) RemoveProjectMember(ctx context.Context, scope tenancy.TenantScope, projectID, principalID string) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	result, err := r.db.ExecContext(ctx, `
+DELETE FROM project_memberships WHERE tenant_id = $1 AND project_id = $2 AND principal_id = $3`,
+		scope.TenantID, projectID, principalID)
+	if err != nil {
+		return fmt.Errorf("remove project member: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return tenancy.ErrNotFound
+	}
+	return nil
+}
+
+func (r *OrganizationRepository) ListProjectModelGrants(ctx context.Context, scope tenancy.TenantScope, projectID string) ([]organization.ProjectModelGrant, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if projectID == "" {
+		return nil, tenancy.ErrNotFound
+	}
+	rows, err := r.db.QueryContext(ctx, `
+SELECT tenant_id, project_id, logical_model, created_at
+FROM project_model_grants
+WHERE tenant_id = $1 AND project_id = $2
+ORDER BY logical_model`, scope.TenantID, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list project model grants: %w", err)
+	}
+	defer rows.Close()
+	var result []organization.ProjectModelGrant
+	for rows.Next() {
+		var grant organization.ProjectModelGrant
+		var created databaseTime
+		if err := rows.Scan(&grant.TenantID, &grant.ProjectID, &grant.LogicalModel, &created); err != nil {
+			return nil, fmt.Errorf("scan project model grant: %w", err)
+		}
+		grant.CreatedAt = created.Time
+		result = append(result, grant)
+	}
+	return result, rows.Err()
+}
+
+func (r *OrganizationRepository) ListTenantProjectModelGrants(ctx context.Context, scope tenancy.TenantScope) ([]organization.ProjectModelGrant, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	rows, err := r.db.QueryContext(ctx, `
+SELECT tenant_id, project_id, logical_model, created_at
+FROM project_model_grants
+WHERE tenant_id = $1
+ORDER BY project_id, logical_model`, scope.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list tenant project model grants: %w", err)
+	}
+	defer rows.Close()
+	var result []organization.ProjectModelGrant
+	for rows.Next() {
+		var grant organization.ProjectModelGrant
+		var created databaseTime
+		if err := rows.Scan(&grant.TenantID, &grant.ProjectID, &grant.LogicalModel, &created); err != nil {
+			return nil, fmt.Errorf("scan tenant project model grant: %w", err)
+		}
+		grant.CreatedAt = created.Time
+		result = append(result, grant)
+	}
+	return result, rows.Err()
+}
+
+func (r *OrganizationRepository) UpsertProjectModelGrant(ctx context.Context, scope tenancy.TenantScope, grant organization.ProjectModelGrant) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	if grant.TenantID != scope.TenantID {
+		return tenancy.ErrScopeMismatch
+	}
+	if grant.ProjectID == "" || grant.LogicalModel == "" {
+		return tenancy.ErrNotFound
+	}
+	_, err := r.db.ExecContext(ctx, `
+INSERT INTO project_model_grants(tenant_id, project_id, logical_model, created_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (tenant_id, project_id, logical_model) DO NOTHING`,
+		grant.TenantID, grant.ProjectID, grant.LogicalModel, grant.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("upsert project model grant: %w", err)
+	}
+	return nil
+}
+
+func (r *OrganizationRepository) RemoveProjectModelGrant(ctx context.Context, scope tenancy.TenantScope, projectID, logicalModel string) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	result, err := r.db.ExecContext(ctx, `
+DELETE FROM project_model_grants WHERE tenant_id = $1 AND project_id = $2 AND logical_model = $3`,
+		scope.TenantID, projectID, logicalModel)
+	if err != nil {
+		return fmt.Errorf("remove project model grant: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return tenancy.ErrNotFound
+	}
+	return nil
+}

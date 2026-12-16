@@ -25,6 +25,16 @@ tables:
   user_org_assignments: organization
   cost_centers: organization
   tenant_memberships: organization
+  project_memberships: organization
+  project_model_grants: organization
+  pricing_versions: finops
+  project_price_overrides: finops
+  billing_ledger_entries: finops
+  billing_periods: finops
+  billing_snapshots: finops
+  billing_settlement_requests: finops
+  billing_settlement_events: finops
+  billing_export_jobs: finops
   alerts: observability
   alert_rules: observability
   notification_settings: observability

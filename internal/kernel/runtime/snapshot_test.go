@@ -230,3 +230,21 @@ func TestSnapshotCollectionGettersReturnIsolatedCopies(t *testing.T) {
 		t.Fatalf("FederationRelationships() shares entries with the snapshot: %+v", rel)
 	}
 }
+
+func TestProjectModelGrantRestrictsEffectiveModels(t *testing.T) {
+	snapshot := NewTenantSnapshot(TenantSnapshotData{
+		TenantID: "t",
+		ProjectModelGrants: []ProjectModelGrant{
+			{ProjectID: "p", LogicalModel: "chat"},
+		},
+	})
+	if !snapshot.ProjectAllowsModel("p", "chat") {
+		t.Fatal("granted model should be allowed")
+	}
+	if snapshot.ProjectAllowsModel("p", "other") {
+		t.Fatal("ungranted model must be denied when grants exist")
+	}
+	if !snapshot.ProjectAllowsModel("unscoped", "other") {
+		t.Fatal("project without grants should remain unrestricted")
+	}
+}

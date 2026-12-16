@@ -26,6 +26,15 @@ type (
 	ProjectService interface {
 		Projects(context.Context, tenancy.TenantScope) ([]ProjectSummary, error)
 		CreateProject(context.Context, tenancy.TenantScope, ProjectCreateInput) (ProjectSummary, error)
+		ProjectMembers(context.Context, tenancy.TenantScope, string) ([]ProjectMemberView, error)
+		UpsertProjectMember(context.Context, tenancy.TenantScope, string, ProjectMemberInput, string) (ProjectMemberView, error)
+		RemoveProjectMember(context.Context, tenancy.TenantScope, string, string, string) error
+		ProjectModelGrants(context.Context, tenancy.TenantScope, string) ([]ProjectModelGrantView, error)
+		UpsertProjectModelGrant(context.Context, tenancy.TenantScope, string, ProjectModelGrantInput, string) (ProjectModelGrantView, error)
+		RemoveProjectModelGrant(context.Context, tenancy.TenantScope, string, string, string) error
+		ProjectPriceOverrides(context.Context, tenancy.TenantScope, string) ([]ProjectPriceOverrideView, error)
+		UpsertProjectPriceOverride(context.Context, tenancy.TenantScope, string, ProjectPriceOverrideInput, string) (ProjectPriceOverrideView, error)
+		RemoveProjectPriceOverride(context.Context, tenancy.TenantScope, string, string, string) error
 	}
 
 	// TenantService manages tenant lifecycle for the self-hosted system operator.
@@ -48,6 +57,26 @@ type (
 		Recommendations(context.Context, tenancy.TenantScope) ([]RecommendationView, error)
 		Health(context.Context, tenancy.TenantScope) (HealthView, error)
 		LiveTail(context.Context, tenancy.TenantScope) (<-chan LiveEvent, error)
+		PricingReference(context.Context, tenancy.TenantScope) (PricingReferenceView, error)
+		PricingVersions(context.Context, tenancy.TenantScope, string) ([]PricingVersionView, error)
+		CreatePricingVersion(context.Context, tenancy.TenantScope, PricingVersionInput, string) (PricingVersionView, error)
+		ActivatePricingVersion(context.Context, tenancy.TenantScope, string, string, string) error
+		PricingPreview(context.Context, tenancy.TenantScope, PricingPreviewInput) (PricingPreviewView, error)
+		Profitability(context.Context, tenancy.TenantScope, string, string) (ProfitabilityView, error)
+		BillingPeriods(context.Context, tenancy.TenantScope) ([]BillingPeriodView, error)
+		BillingSnapshots(context.Context, tenancy.TenantScope, string) ([]BillingSnapshotView, error)
+		BillingSnapshotDiff(context.Context, tenancy.TenantScope, string, string) (BillingSnapshotDiffView, error)
+		RequestBillingSettlement(context.Context, tenancy.TenantScope, string, string, string) (BillingSettlementRequestView, error)
+		DecideBillingSettlement(context.Context, tenancy.TenantScope, string, string, string, string) (int, error)
+		BillingSettlementRequests(context.Context, tenancy.TenantScope) ([]BillingSettlementRequestView, error)
+		BillingSettlementEvents(context.Context, tenancy.TenantScope, string, int, int) ([]BillingSettlementEventView, error)
+		CreateBillingExportJob(context.Context, tenancy.TenantScope, BillingExportJobInput, string) (BillingExportJobView, error)
+		BillingExportJobs(context.Context, tenancy.TenantScope) ([]BillingExportJobView, error)
+		BillingExportJob(context.Context, tenancy.TenantScope, string) (BillingExportJobView, error)
+		BillingExportDownload(context.Context, tenancy.TenantScope, string) (BillingExportJobView, error)
+		RevokeBillingExportJob(context.Context, tenancy.TenantScope, string, string) error
+		SnapshotBilling(context.Context, tenancy.TenantScope, string, string) (int, error)
+		ReopenBillingPeriod(context.Context, tenancy.TenantScope, string, string, string) error
 	}
 
 	// KeyService manages API keys and provider credentials.

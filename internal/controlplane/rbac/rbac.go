@@ -23,6 +23,7 @@ const (
 	PermDelegationGrant          = "delegation.grant"
 	PermDelegationRevoke         = "delegation.revoke"
 	PermEvidenceExport           = "evidence.export"
+	PermBillingSettleApprove     = "billing.settle.approve"
 )
 
 // ErrForbidden reports a permission denial.
@@ -39,6 +40,7 @@ var matrix = map[string]map[string]bool{
 		PermDelegationGrant:          true,
 		PermDelegationRevoke:         true,
 		PermEvidenceExport:           true,
+		PermBillingSettleApprove:     true,
 	},
 	RoleTenantAdmin: {
 		PermExternalAgentReview:      true,
@@ -49,6 +51,7 @@ var matrix = map[string]map[string]bool{
 		PermDelegationGrant:          true,
 		PermDelegationRevoke:         true,
 		PermEvidenceExport:           true,
+		PermBillingSettleApprove:     true,
 	},
 	RoleTenantOperator: {
 		PermExternalAgentSuspend: true,
@@ -75,6 +78,7 @@ var knownPermissions = []string{
 	PermDelegationGrant,
 	PermDelegationRevoke,
 	PermEvidenceExport,
+	PermBillingSettleApprove,
 }
 
 // PermissionsFor returns the permissions granted to a role, in stable order.

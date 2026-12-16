@@ -51,6 +51,21 @@ func TestPermissionsForEnumeratesRoleGrants(t *testing.T) {
 	}
 }
 
+func TestBillingApprovalIsAdminOnly(t *testing.T) {
+	if err := Require(RoleTenantOperator, PermBillingSettleApprove); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("operator billing approve = %v, want forbidden", err)
+	}
+	if err := Require(RoleViewer, PermBillingSettleApprove); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("viewer billing approve = %v, want forbidden", err)
+	}
+	if err := Require(RoleTenantAdmin, PermBillingSettleApprove); err != nil {
+		t.Fatalf("tenant admin billing approve = %v", err)
+	}
+	if err := Require(RoleSystemAdmin, PermBillingSettleApprove); err != nil {
+		t.Fatalf("system admin billing approve = %v", err)
+	}
+}
+
 func TestTrustRotationRequiresPermission(t *testing.T) {
 	if err := Require(RoleTenantOperator, PermExternalAgentTrustRotate); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("operator trust.rotate = %v, want forbidden", err)

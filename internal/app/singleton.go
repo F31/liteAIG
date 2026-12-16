@@ -36,6 +36,9 @@ const platformA2APushScope = "platform:a2a_push_outbox"
 // delivery worker across replicas.
 const platformEventOutboxScope = "platform:event_outbox"
 
+const platformBillingRequestScope = "platform:billing_request"
+const platformBillingExportScope = "platform:billing_export"
+
 // reservationSweepInterval is the sweeper cadence the spec fixes for the
 // Control Plane job (default 10s).
 const reservationSweepInterval = 10 * time.Second

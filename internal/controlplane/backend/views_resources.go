@@ -81,6 +81,54 @@ type ProjectCreateInput struct {
 	AllowedDataRegions   []string `json:"allowedDataRegions"`
 }
 
+// ProjectMemberView is a Console principal's project-scoped role.
+type ProjectMemberView struct {
+	ProjectID   string    `json:"projectId"`
+	PrincipalID string    `json:"principalId"`
+	Role        string    `json:"role"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// ProjectMemberInput is the project membership upsert payload.
+type ProjectMemberInput struct {
+	PrincipalID string `json:"principalId"`
+	Role        string `json:"role"`
+}
+
+// ProjectModelGrantView is one project-scoped logical model authorization.
+type ProjectModelGrantView struct {
+	ProjectID    string    `json:"projectId"`
+	LogicalModel string    `json:"logicalModel"`
+	CreatedAt    time.Time `json:"createdAt"`
+}
+
+// ProjectModelGrantInput is the grant upsert payload.
+type ProjectModelGrantInput struct {
+	LogicalModel string `json:"logicalModel"`
+}
+
+type ProjectPriceOverrideView struct {
+	ProjectID            string    `json:"projectId"`
+	LogicalModel         string    `json:"logicalModel"`
+	Currency             string    `json:"currency"`
+	InputPerMillion      float64   `json:"inputPerMillion"`
+	OutputPerMillion     float64   `json:"outputPerMillion"`
+	CacheReadPerMillion  float64   `json:"cacheReadPerMillion"`
+	CacheWritePerMillion float64   `json:"cacheWritePerMillion"`
+	UpdatedAt            time.Time `json:"updatedAt"`
+}
+
+type ProjectPriceOverrideInput struct {
+	LogicalModel         string  `json:"logicalModel"`
+	Currency             string  `json:"currency"`
+	InputPerMillion      float64 `json:"inputPerMillion"`
+	OutputPerMillion     float64 `json:"outputPerMillion"`
+	CacheReadPerMillion  float64 `json:"cacheReadPerMillion"`
+	CacheWritePerMillion float64 `json:"cacheWritePerMillion"`
+}
+
 // ProjectSummary is the tenant-visible projection of a project.
 type ProjectSummary struct {
 	ID                   string   `json:"id"`

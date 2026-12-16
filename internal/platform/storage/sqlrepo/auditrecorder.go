@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"encoding/json"
+
 	"github.com/F31/liteAIG/internal/kernel/contracts"
 )
 
@@ -31,14 +33,26 @@ func NewAuditRecorder(db DBTX, ids contracts.IDGenerator, uuidActor ...bool) *Au
 // admin (or "anonymous" for unauthenticated attempts); resourceType labels the
 // affected object class and resourceID the object.
 func (r *AuditRecorder) Record(ctx context.Context, tenantID, actorID, action, resourceType, resourceID string) error {
+	return r.RecordWithDetails(ctx, tenantID, actorID, action, resourceType, resourceID, nil)
+}
+
+// RecordWithDetails appends a tenant-scoped event with structured JSON details.
+func (r *AuditRecorder) RecordWithDetails(ctx context.Context, tenantID, actorID, action, resourceType, resourceID string, details map[string]any) error {
 	id, err := r.ids.New()
 	if err != nil {
 		return err
 	}
+	encoded := []byte("{}")
+	if details != nil {
+		encoded, err = json.Marshal(details)
+		if err != nil {
+			return fmt.Errorf("encode audit details: %w", err)
+		}
+	}
 	_, err = r.db.ExecContext(ctx, `
 INSERT INTO audit_events(id, tenant_id, scope, actor_id, action, resource_type, resource_id, result, details, occurred_at)
-VALUES ($1, $2, 'tenant', $3, $4, $5, $6, 'success', '{}', $7)`,
-		id, tenantID, r.actorID(actorID), action, resourceType, resourceID, time.Now().UTC(),
+VALUES ($1, $2, 'tenant', $3, $4, $5, $6, 'success', $7, $8)`,
+		id, tenantID, r.actorID(actorID), action, resourceType, resourceID, string(encoded), time.Now().UTC(),
 	)
 	if err != nil {
 		return fmt.Errorf("write audit event: %w", err)
