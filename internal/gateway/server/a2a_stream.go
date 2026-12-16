@@ -307,28 +307,6 @@ func (s *Server) deliverA2APush(url, token string, id any, messageID, taskID str
 	}()
 }
 
-// RunA2APushWorker drains the durable push outbox until ctx is canceled. It is
-// safe to run with a nil outbox; the method then returns immediately.
-func (s *Server) RunA2APushWorker(ctx context.Context, interval time.Duration) {
-	if s.cfg.A2APushOutbox == nil {
-		return
-	}
-	if interval <= 0 {
-		interval = time.Second
-	}
-	s.DrainA2APushOutbox(ctx)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.DrainA2APushOutbox(ctx)
-		}
-	}
-}
-
 func (s *Server) DrainA2APushOutbox(ctx context.Context) {
 	if s.cfg.A2APushOutbox == nil {
 		return

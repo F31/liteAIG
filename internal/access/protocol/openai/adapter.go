@@ -453,14 +453,6 @@ func DecodeRerankBytes(body []byte) (*interaction.UnifiedRequest, error) {
 	return &interaction.UnifiedRequest{Kind: interaction.RequestRerank, Model: wire.Model, Rerank: &interaction.RerankPayload{Query: wire.Query, Documents: wire.Documents, TopN: wire.TopN}}, nil
 }
 
-func DecodeRerank(reader io.Reader) (*interaction.UnifiedRequest, error) {
-	body, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, err
-	}
-	return DecodeRerankBytes(body)
-}
-
 func EncodeRerank(request *interaction.UnifiedRequest) ([]byte, error) {
 	if request == nil || request.Rerank == nil {
 		return nil, fmt.Errorf("rerank payload is required")
@@ -680,10 +672,6 @@ func EncodeBatchCreate(request *interaction.UnifiedRequest) ([]byte, error) {
 		return nil, fmt.Errorf("batch create payload is required")
 	}
 	return json.Marshal(BatchCreateRequest{InputFileID: request.Batch.InputFileID, Endpoint: request.Batch.Endpoint, CompletionWindow: request.Batch.CompletionWindow, Metadata: request.Batch.Metadata})
-}
-
-func DecodeBatchResponseBytes(body []byte) (*interaction.UnifiedResponse, error) {
-	return DecodeBatchResponse(bytes.NewReader(body))
 }
 
 func DecodeBatchResponse(reader io.Reader) (*interaction.UnifiedResponse, error) {

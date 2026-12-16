@@ -34,7 +34,7 @@ export function ServerDataTable<T extends object>({
       <Alert
         type="error"
         showIcon
-        message="Failed to load data"
+        message={t("common.error")}
         action={
           onRetry ? (
             <Button size="small" onClick={onRetry}>

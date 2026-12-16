@@ -85,7 +85,7 @@ type Config struct {
 	// client on first use.
 	CallbackClient *http.Client
 	// A2APushOutbox, when set, makes A2A push callbacks durable: completed
-	// callback payloads are stored and delivered by RunA2APushWorker with a
+	// callback payloads are stored and delivered by the outbox drain worker with a
 	// bounded retry budget. A nil store keeps the legacy one-shot callback path.
 	A2APushOutbox federation.A2APushOutbox
 	// BatchMappings persist OpenAI Batch IDs to the logical model that created

@@ -1121,6 +1121,12 @@ func (b *ControlBackend) notifySettlement(scope tenancy.TenantScope, period, sta
 	}()
 }
 
+const (
+	billingSettlementRequestLimit = 10000
+	billingExportEventLimit       = 5000
+	billingExportScanLimit        = 100
+)
+
 type BillingExportJobInput struct {
 	Kind             string `json:"kind"`
 	Period           string `json:"period"`
@@ -1152,7 +1158,7 @@ func (b *ControlBackend) BillingExportJobs(ctx context.Context, scope tenancy.Te
 	if b.pricingRepo == nil {
 		return nil, errNotWired
 	}
-	items, err := b.pricingRepo.ListBillingExportJobs(ctx, scope, 100)
+	items, err := b.pricingRepo.ListBillingExportJobs(ctx, scope, billingExportScanLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -1256,7 +1262,7 @@ func (b *ControlBackend) renderBillingExport(ctx context.Context, scope tenancy.
 	writer := csv.NewWriter(&buffer)
 	switch job.Kind {
 	case "settlement_events":
-		events, err := b.BillingSettlementEvents(ctx, scope, job.Period, 5000, 0)
+		events, err := b.BillingSettlementEvents(ctx, scope, job.Period, billingExportEventLimit, 0)
 		if err != nil {
 			return "", "", err
 		}
@@ -1646,7 +1652,7 @@ func (b *ControlBackend) billingEntries(ctx context.Context, scope tenancy.Tenan
 	}
 	// shortcut: settlement reads at most 10k requests per period; move to a
 	// server-side aggregate when a tenant exceeds that volume.
-	const limit = 10000
+	limit := billingSettlementRequestLimit
 	var requests []accounting.RequestRecord
 	var err error
 	if lister, ok := b.accounting.(interface {

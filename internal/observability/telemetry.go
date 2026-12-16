@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 
 	"github.com/F31/liteAIG/internal/kernel"
 	"go.opentelemetry.io/otel/attribute"
@@ -137,17 +136,4 @@ func (b *LatencyBreakdown) Add(other LatencyBreakdown) {
 // Total returns the sum of all phases.
 func (b LatencyBreakdown) Total() int64 {
 	return b.CoreMS + b.ProviderNetworkMS + b.ExternalGuardrailMS
-}
-
-// SortMetricLabels returns labels sorted by key for stable output.
-func SortMetricLabels(labels map[string]string) map[string]string {
-	if len(labels) < 2 {
-		return labels
-	}
-	keys := make([]string, 0, len(labels))
-	for key := range labels {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return labels
 }

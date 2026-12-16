@@ -4,8 +4,6 @@
 package aggregate
 
 import (
-	"time"
-
 	"github.com/F31/liteAIG/internal/finops/accounting"
 )
 
@@ -101,9 +99,6 @@ func RootTask(records []accounting.UsageRecord) RootTaskTotal {
 	}
 	return total
 }
-
-// Now is exposed for determinism in tests.
-func Now() time.Time { return time.Now().UTC() }
 
 // OptimizationCost estimates the provider cost attributable to retries and
 // fallbacks for a request record, and derives cash-equivalent cache savings

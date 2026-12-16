@@ -14,25 +14,6 @@ type SpoolMetrics interface {
 	RecordSpoolIngested(count int64)
 }
 
-// FuncSpoolMetrics adapts callbacks into SpoolMetrics without importing an
-// observability implementation, so the accounting domain stays dependency-free.
-type FuncSpoolMetrics struct {
-	Usage    func(events, bytes int64, oldest time.Duration)
-	Ingested func(count int64)
-}
-
-func (f FuncSpoolMetrics) RecordSpoolUsage(events, bytes int64, oldest time.Duration) {
-	if f.Usage != nil {
-		f.Usage(events, bytes, oldest)
-	}
-}
-
-func (f FuncSpoolMetrics) RecordSpoolIngested(count int64) {
-	if f.Ingested != nil {
-		f.Ingested(count)
-	}
-}
-
 // SpoolRepository implements Repository by durably appending to a Spool.
 // Authoritative reads are served by the ingest repository after replay, so
 // read methods return not-found on the spool path.

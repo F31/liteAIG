@@ -60,11 +60,6 @@ var matrix = map[string]map[string]bool{
 	RoleViewer: {},
 }
 
-// Roles returns the known role names for validation.
-func Roles() []string {
-	return []string{RoleSystemAdmin, RoleTenantAdmin, RoleTenantOperator, RoleViewer}
-}
-
 // TenantRoles returns roles assignable inside a tenant-local user directory.
 func TenantRoles() []string { return []string{RoleTenantAdmin, RoleTenantOperator, RoleViewer} }
 

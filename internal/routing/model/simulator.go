@@ -29,6 +29,3 @@ func (s *Simulator) Replay(input Input) (*RoutePlan, error) {
 	}
 	return plan, nil
 }
-
-// Plan exposes the underlying production planner for equality checks.
-func (s *Simulator) Plan() *Planner { return s.planner }

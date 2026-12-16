@@ -51,7 +51,14 @@
     "tokens": "Token",
     "latency": "平均延迟",
     "configuration": "生效配置",
-    "spend": "花费"
+    "spend": "花费",
+    "requestsNote": "请求总量",
+    "tokensNote": "输入 + 输出",
+    "latencyNote": "平均延迟",
+    "configurationNote": "当前快照",
+    "spendNote": "参考成本",
+    "statusNote": "运行快照",
+    "ready": "就绪"
   },
   "finops": {
     "title": "FinOps 成本洞察",

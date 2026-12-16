@@ -152,14 +152,3 @@ func enableTableRLS(ctx context.Context, db *sql.DB, table rlsTable) error {
 	}
 	return nil
 }
-
-// RLSEnabled reports whether the projects table has row-level security on.
-// It is a read-only startup diagnostic; EnableRLS still requires a
-// tenant-aware connection that sets app.tenant_id per request.
-func RLSEnabled(ctx context.Context, db *sql.DB) (bool, error) {
-	var enabled bool
-	if err := db.QueryRowContext(ctx, `SELECT relrowsecurity FROM pg_class WHERE relname = 'projects'`).Scan(&enabled); err != nil {
-		return false, err
-	}
-	return enabled, nil
-}

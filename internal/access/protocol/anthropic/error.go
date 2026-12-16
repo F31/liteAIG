@@ -8,7 +8,3 @@ type ErrorResponse struct {
 	Type  string      `json:"type"`
 	Error ErrorDetail `json:"error"`
 }
-
-func NewErrorResponse(code, message string) ErrorResponse {
-	return ErrorResponse{Type: "error", Error: ErrorDetail{Type: code, Message: message}}
-}

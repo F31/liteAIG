@@ -29,8 +29,3 @@ func (b ExternalProcurementBudget) Admit(external ExternalProcurement, taskTotal
 	}
 	return nil
 }
-
-// Commit records external spend on the procurement budget.
-func (b *ExternalProcurementBudget) Commit(external ExternalProcurement) {
-	b.Spent += external.ExternalCost
-}

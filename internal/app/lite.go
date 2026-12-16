@@ -299,13 +299,6 @@ func (l *Lite) Lifecycle() *Lifecycle { return l.lifecycle }
 // the data-plane resolver reads.
 func (l *Lite) FederationLifecycle() *federation.Lifecycle { return l.federationLifecycle }
 
-// SecretProvider resolves local:// secret references (pepper, provider
-// credentials, env) for the data plane and provider connectors.
-func (l *Lite) SecretProvider() secrets.Provider { return l.secretProvider }
-
-// SecretVault exposes the envelope-encrypted secret store.
-func (l *Lite) SecretVault() *sqlrepo.SecretVault { return l.secretVault }
-
 // Handler exposes the combined Admin API + session + Console handler.
 func (l *Lite) Handler() http.Handler { return l.handler }
 
@@ -1511,7 +1504,7 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	billingCancel := cancelBilling
 	billingWorker := &singletonTask{leases: foundation.store.Coordination, scope: platformBillingRequestScope, ttl: singletonLeaseTTL}
 	runBackground(func() {
-		billingWorker.run(billingCtx, time.Hour, func(ctx context.Context) error {
+		billingWorker.run(billingCtx, billingRequestInterval, func(ctx context.Context) error {
 			return requestPreviousBillingSettlement(ctx, controlBackend)
 		})
 	})
@@ -1519,7 +1512,7 @@ func NewLite(ctx context.Context, options LiteOptions) (*Lite, error) {
 	billingExportCancel := cancelBillingExport
 	exportWorker := &singletonTask{leases: foundation.store.Coordination, scope: platformBillingExportScope, ttl: singletonLeaseTTL}
 	runBackground(func() {
-		exportWorker.run(billingExportCtx, 5*time.Second, func(ctx context.Context) error {
+		exportWorker.run(billingExportCtx, billingExportInterval, func(ctx context.Context) error {
 			return processBillingExportJobs(ctx, controlBackend)
 		})
 	})
@@ -1601,7 +1594,7 @@ func processBillingExportJobs(ctx context.Context, controlBackend *backend.Contr
 			continue
 		}
 		scope := tenancy.TenantScope{TenantID: tenant.ID}
-		if err := controlBackend.RequeueBillingExportJobs(ctx, scope, 3); err != nil {
+		if err := controlBackend.RequeueBillingExportJobs(ctx, scope, billingExportMaxAttempts); err != nil {
 			result = errors.Join(result, err)
 			continue
 		}
@@ -1672,7 +1665,12 @@ func requestPreviousBillingSettlement(ctx context.Context, controlBackend *backe
 	return result
 }
 
-const sessionTTL = 12 * time.Hour
+const (
+	billingRequestInterval   = time.Hour
+	billingExportInterval    = 5 * time.Second
+	billingExportMaxAttempts = 3
+	sessionTTL               = 12 * time.Hour
+)
 
 // liteCapabilities holds the runnable Lite control-plane paths that the
 // generic ControlBackend leaves unwired: the API key lifecycle, provider

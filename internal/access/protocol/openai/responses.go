@@ -3,7 +3,6 @@ package openai
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/F31/liteAIG/internal/kernel/interaction"
@@ -164,14 +163,6 @@ func EncodeResponsesResponse(response *interaction.UnifiedResponse, model string
 		}
 	}
 	return json.Marshal(payload)
-}
-
-func DecodeResponses(reader io.Reader) (*interaction.UnifiedRequest, error) {
-	body, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, err
-	}
-	return DecodeResponsesBytes(body)
 }
 
 type responsesResponseWire struct {

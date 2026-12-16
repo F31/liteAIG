@@ -10,11 +10,7 @@ import (
 	controlconfig "github.com/F31/liteAIG/internal/controlplane/config"
 	"github.com/F31/liteAIG/internal/controlplane/setup"
 	"github.com/F31/liteAIG/internal/finops/accounting"
-	"github.com/F31/liteAIG/internal/finops/budget"
-	"github.com/F31/liteAIG/internal/identity"
 	"github.com/F31/liteAIG/internal/identity/apikey"
-	"github.com/F31/liteAIG/internal/kernel/contracts"
-	"github.com/F31/liteAIG/internal/observability/alert"
 	"github.com/F31/liteAIG/internal/organization"
 	"github.com/F31/liteAIG/internal/platform/storage/sqlrepo"
 	"github.com/F31/liteAIG/internal/tenancy"
@@ -84,18 +80,6 @@ func NewAPIKeyRepository(db *sql.DB) apikey.Repository { return sqlrepo.NewAPIKe
 func NewAccountingRepository(db *sql.DB) accounting.Repository {
 	return sqlrepo.NewAccountingRepository(db)
 }
-func NewLocalCredentialStore(db *sql.DB) identity.LocalCredentialStore {
-	return sqlrepo.NewLocalCredentialStore(db)
-}
-func NewBudgetAuditRepository(db *sql.DB) budget.AuditRepository {
-	return sqlrepo.NewBudgetAuditRepository(db)
-}
 func NewOrganizationRepository(db *sql.DB) organization.Repository {
 	return sqlrepo.NewOrganizationRepository(db)
-}
-func NewAlertStore(db *sql.DB) alert.Store {
-	return sqlrepo.NewAlertStore(db)
-}
-func NewAlertAuditRecorder(db *sql.DB, ids contracts.IDGenerator) alert.Auditor {
-	return sqlrepo.NewAlertAuditRecorder(db, ids)
 }

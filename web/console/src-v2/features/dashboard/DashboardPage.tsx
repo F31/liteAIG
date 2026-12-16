@@ -4,6 +4,7 @@ import { api } from "../../lib/api/client";
 import { MetricCard } from "../../components/ui/MetricCard";
 import { MoneyDisplay } from "../../components/ui/MoneyDisplay";
 import { PageHeader } from "../../components/ui/PageHeader";
+import { useCurrency } from "../../hooks/useCurrency";
 
 type DashboardView = {
   requests: number;
@@ -16,7 +17,7 @@ type DashboardView = {
 
 export function DashboardPage() {
   const { t, i18n } = useTranslation();
-  const zh = i18n.language.startsWith("zh");
+  const [currency] = useCurrency();
   const dashboard = useQuery({
     queryKey: ["v2", "dashboard"],
     queryFn: () => api<DashboardView>("/api/admin/dashboard"),
@@ -38,45 +39,43 @@ export function DashboardPage() {
         <MetricCard
           label={t("dashboard.requests", { defaultValue: "请求总量" })}
           value={number(data?.requests)}
-          note="Total requests"
+          note={t("dashboard.requestsNote")}
         />
         <MetricCard
           label={t("dashboard.tokens", { defaultValue: "Token" })}
           value={number(tokens)}
-          note="Input + output"
+          note={t("dashboard.tokensNote")}
         />
         <MetricCard
           label={t("dashboard.latency", { defaultValue: "平均延迟" })}
           value={`${number(data?.avgLatencyMS)} ms`}
-          note="Average latency"
+          note={t("dashboard.latencyNote")}
         />
         <MetricCard
           label={t("dashboard.configuration", { defaultValue: "配置版本" })}
           value={number(data?.configVersion)}
-          note="Active snapshot"
+          note={t("dashboard.configurationNote")}
         />
         <MetricCard
           label={t("dashboard.spend", { defaultValue: "花费" })}
           value={
             <MoneyDisplay
               value={data?.spend}
-              currency="USD"
+              currency={currency}
               locale={i18n.language}
             />
           }
-          note="USD reference"
+          note={t("dashboard.spendNote")}
         />
         <MetricCard
           label={t("dashboard.health", { defaultValue: "状态" })}
-          value="Ready"
-          note="Runtime snapshot"
+          value={t("dashboard.ready")}
+          note={t("dashboard.statusNote")}
         />
       </div>
       <div className="v2-panel">
         <p style={{ margin: 0, color: "var(--v2-muted)" }}>
-          {zh
-            ? "运行概览来自当前租户的实时数据。"
-            : "The overview reflects live data for the current tenant."}
+          {t("dashboard.subtitle")}
         </p>
       </div>
     </section>

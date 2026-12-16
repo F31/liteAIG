@@ -4,7 +4,6 @@
 package bundle
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -104,11 +103,4 @@ func (b *RuntimeBundle) Verify(publicKey ed25519.PublicKey) error {
 // GenerateKey returns a fresh Ed25519 signing key pair (tests/default).
 func GenerateKey() (ed25519.PublicKey, ed25519.PrivateKey, error) {
 	return ed25519.GenerateKey(rand.Reader)
-}
-
-// EqualPayload reports whether two bundles share the same canonical payload.
-func EqualPayload(a, b *RuntimeBundle) bool {
-	pa, _ := a.Payload()
-	pb, _ := b.Payload()
-	return bytes.Equal(pa, pb)
 }

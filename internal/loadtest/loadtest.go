@@ -37,7 +37,6 @@ type Config struct {
 	P99MSFloor   float64       // SLO: exit non-zero if p99 latency > floor
 	MaxErrorRate float64       // SLO: exit non-zero if error rate > floor (default 0.02)
 
-	client *http.Client // test override
 }
 
 func (c *Config) fill() {
@@ -90,10 +89,7 @@ func (r Report) SLOMet() bool { return len(r.SLOViolations) == 0 }
 // Run executes the load window and returns the aggregate report.
 func Run(ctx context.Context, cfg Config) (Report, error) {
 	cfg.fill()
-	client := cfg.client
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
+	client := &http.Client{Timeout: 30 * time.Second}
 	deadline := time.Now().Add(cfg.Duration)
 	benchStart := time.Now()
 
@@ -320,18 +316,3 @@ func percentileMS(samples []time.Duration, q float64) float64 {
 	}
 	return float64(samples[idx].Microseconds()) / 1000.0
 }
-
-// ConfigOpt mutates a Config before it is filled.
-type ConfigOpt func(*Config)
-
-// NewConfig builds a benchmark config with overrides applied.
-func NewConfig(baseURL, apiKey string, duration time.Duration, stream bool, opts ...ConfigOpt) Config {
-	cfg := Config{BaseURL: baseURL, APIKey: apiKey, Duration: duration, Stream: stream}
-	for _, opt := range opts {
-		opt(&cfg)
-	}
-	return cfg
-}
-
-// WithClient overrides the HTTP client (used by tests for the fake gateway).
-func WithClient(client *http.Client) ConfigOpt { return func(c *Config) { c.client = client } }

@@ -111,4 +111,3 @@ func (s *Store) SecretResolver(open func([]byte) ([]byte, error)) *SecretResolve
 
 // DB exposes the underlying handle for connection-lifecycle duties only
 // (migrations, health checks); domain reads must go through the repositories.
-func (s *Store) DB() *sql.DB { return s.db }

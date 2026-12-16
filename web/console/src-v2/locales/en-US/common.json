@@ -51,7 +51,14 @@
     "tokens": "Tokens",
     "latency": "Avg latency",
     "configuration": "Active config",
-    "spend": "Spend"
+    "spend": "Spend",
+    "requestsNote": "Total requests",
+    "tokensNote": "Input + output",
+    "latencyNote": "Average latency",
+    "configurationNote": "Active snapshot",
+    "spendNote": "Reference cost",
+    "statusNote": "Runtime snapshot",
+    "ready": "Ready"
   },
   "finops": {
     "title": "FinOps",
