@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
-const root = new URL("../src/locales/", import.meta.url);
+const root = new URL("../src-v2/locales/", import.meta.url);
 const read = (locale, file) =>
   JSON.parse(readFileSync(new URL(`${locale}/${file}`, root), "utf8"));
 const flatten = (value, prefix = "") =>

@@ -8,11 +8,11 @@
     "build": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:e2e": "npm run build && go build -o e2e/.bin/liteaig-e2e github.com/F31/liteAIG/cmd/liteaig && playwright test",
-    "format:check": "prettier --check \"src/**/*.{ts,tsx,json}\" \"scripts/*.mjs\" \"e2e/**/*.ts\" \"*.{json,ts}\"",
+    "format:check": "prettier --check \"src-v2/**/*.{ts,tsx,json,css}\" \"scripts/*.mjs\" \"e2e/**/*.ts\" \"*.{json,ts}\"",
     "check:i18n": "node scripts/check-locales.mjs",
     "check:strings": "node scripts/check-hardcoded.mjs",
-    "check": "npm run format:check && npm run check:i18n && npm run check:strings && npm test && npm run build"
+    "check": "npm run format:check && npm run check:i18n && npm run check:strings && npm test && npm run build",
+    "test:e2e": "npm run build && go build -o e2e/.bin/liteaig-e2e github.com/F31/liteAIG/cmd/liteaig && playwright test"
   },
   "dependencies": {
     "@hookform/resolvers": "5.2.1",
@@ -28,7 +28,7 @@
     "zustand": "5.0.8"
   },
   "devDependencies": {
-    "@playwright/test": "^1.62.1",
+    "@playwright/test": "^1.66.0",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "6.8.0",
     "@testing-library/react": "16.3.0",

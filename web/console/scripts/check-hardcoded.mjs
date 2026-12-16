@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-const root = new URL("../src/", import.meta.url).pathname;
+const root = new URL("../src-v2/", import.meta.url).pathname;
 const files = [];
 const walk = (dir) => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
